@@ -124,3 +124,12 @@ def test_rerunning_a_dr_event_sends_nothing_and_never_messages_holdout(db, sms):
             assert cur.fetchone()[0] == first["n_sent"]
     finally:
         drop_run(db, run)
+
+
+def test_eligible_pool_has_a_fixed_order(db):
+    from datetime import date
+
+    from cloud.dr_engine.selection import eligible_households
+    pool = eligible_households(db, "Y", date(2026, 5, 1), 19, 21, run_id="zz_no_such_run")
+    ids = [hh.household_id for hh in pool]
+    assert ids and ids == sorted(ids)

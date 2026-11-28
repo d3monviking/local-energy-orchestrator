@@ -88,7 +88,11 @@ def eligible_households(
                  SELECT household_id FROM consent
                  WHERE purpose = 'dr_offers' AND granted
              )
-           GROUP BY h.id, h.is_business, h.sanctioned_load_kw""",
+           GROUP BY h.id, h.is_business, h.sanctioned_load_kw
+           -- A fixed order: run_dr_event shuffles this list with a seeded RNG
+           -- to pick the holdout, so the order must not depend on how
+           -- Postgres happens to lay out the rows.
+           ORDER BY h.id""",
         (phase, event_date, MIN_HISTORY_DAYS),
     )
     rows = cur.fetchall()
