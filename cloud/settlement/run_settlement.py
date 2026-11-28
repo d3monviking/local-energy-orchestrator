@@ -68,12 +68,18 @@ def settle_automated_dr(conn, run_id: str, plan_date: date_cls) -> tuple[pd.Data
     each home that took part, and the daily share of the monthly pump fee.
     Returns (ledger rows, paise, evening kWh moved/cut)."""
     cur = conn.cursor()
+    # One-tap overrides from the household app (contracts/api_household.md):
+    # an overridden event is not paid, and there is no penalty.
+    cur.execute("SELECT household_id, event_id FROM dr_override WHERE run_id = %s", (run_id,))
+    overridden = set(cur.fetchall())
     cur.execute("SELECT kind::text, payload FROM event WHERE run_id = %s AND kind IN ('dr_auto_shift','dr_auto_ac')", (run_id,))
     rows, kwh = [], 0.0
     for kind, payload in cur.fetchall():
         if kind == "dr_auto_ac":
             kwh += float(payload.get("ac_kwh", 0.0))
             for hid in payload.get("ac_homes", []):
+                if (hid, "AUTO-AC") in overridden:
+                    continue
                 rows.append({"household_id": hid, "date": plan_date, "entry_type": "dr_incentive", "deficit_kwh": None,
                              "matched_kwh": None, "amount_paise": int(round(payload["ac_payment_rs"] * 100)),
                              "linked_event_id": "AUTO-AC", "rank_snapshot": None,
@@ -81,6 +87,8 @@ def settle_automated_dr(conn, run_id: str, plan_date: date_cls) -> tuple[pd.Data
         else:
             kwh += float(payload.get("pump_kwh", 0.0))
             for hid in payload.get("pump_homes", []):
+                if (hid, "AUTO-PUMP") in overridden:
+                    continue
                 rows.append({"household_id": hid, "date": plan_date, "entry_type": "dr_incentive", "deficit_kwh": None,
                              "matched_kwh": 0.75, "amount_paise": int(round(PUMP_FEE_RS_PER_MONTH * 100 / 30)),
                              "linked_event_id": "AUTO-PUMP", "rank_snapshot": None,

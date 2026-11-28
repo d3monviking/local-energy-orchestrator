@@ -2,17 +2,16 @@
 
 Served by `cloud/routes/household.py`. Owner: Household stream. Consumers: the Android app (`mobile/`), the web citizen page, and the DISCOM dashboard (read-only aggregates).
 
-**Status: draft, to be agreed on Day 0.**
+**Status: built (B2).** Tests: `tests/test_household_api.py`.
 
 ## Conventions
 
 - Base path `/api/household/{household_id}`.
 - **Every read takes `run_id`** (which recorded day). The DISCOM/operator side never needs to know a household's run.
-- **Every read takes `at`** (ISO 8601 UTC), "now" in the replay. The API returns the world *as the household would have known it at that moment*: no alerts from the future, no earnings before settlement, usage only once meter data has arrived (day-late). If `at` is omitted, the end of the run is used.
+- **Every read takes `at`** (ISO 8601 with a timezone, e.g. `2026-04-27T14:00:00Z`), "now" in the replay. The API returns the world *as the household would have known it at that moment*: no alerts from the future, earnings only after the next-morning settlement (09:00 IST the day after), usage only once meter data has arrived (day-late). **If `at` is omitted, everything recorded for the run is returned**, including that settlement and meter data. (Defaulting to the end of the run would show no usage, because the meter data arrives the next day.) A time without a timezone is rejected with 422.
+- Writes (`reply`, `override`, `read`) also take `at`: when, in the replay, the household acted.
 - Money is in **paise** (integers); energy in kWh; power in kW; times UTC ISO 8601. The app formats for display.
 - Language: `Accept-Language: kn` or `en` selects message text where the API returns text.
-
-> Known issue this contract fixes: today's `/api/citizen/{id}` doesn't filter by run, so offers, earnings and usage repeat once per recorded run.
 
 ## Endpoints
 
@@ -22,34 +21,46 @@ Served by `cloud/routes/household.py`. Owner: Household stream. Consumers: the A
   "household_id": "HH-103", "phase": "Y", "lang": "kn",
   "grid": "on",                       // "on" | "outage" | "backup"   (backup = this premise is on the backup circuit now)
   "outage": null,                     // or {"since", "expected_end", "cause", "planned": true}
-  "backup": null,                     // backup premises during an outage: {"limit_a", "limit_kw", "drawn_kwh"}
-  "tonight": {"peak_start": "…", "peak_end": "…", "stress": "high"},   // from the day-ahead forecast
+  "backup": null,                     // {"since", "limit_a", "limit_kw", "drawn_kwh"} until this premise's restore
+  "tonight": {"peak_start": "…", "peak_end": "…", "peak_kw": 153.5, "transformer_kva": 100, "stress": "high"},
+  "is_backup_premise": false,
   "next_action": {"kind": "dr_offer", "id": "EVT-…", "title": "…"},    // most relevant thing to do, or null
-  "tip": "…"
+  "tip": "…"                          // in the Accept-Language (or the household's) language
 }
 ```
+- `grid` is `"backup"` from the premise's `backup_start` until its own `restore`, even after the grid has returned for everyone else (`outage` is then null).
+- `tonight` is the best 2-hour evening window of the day-ahead forecast. It is null before the forecast is issued (D-1 19:30 IST) and after the peak has passed. `stress` is peak kW / transformer kVA: ≥ 0.9 high, ≥ 0.7 medium.
+- `next_action` priority: backup limit, then an open DR offer, then an automated event that can still be overridden.
 
 ### `GET /api/household/{id}/alerts?run_id&at&since`
 Alert feed, newest first: rows of the `message` table (contracts/events.md C-4) with `sent_at <= at`.
 ```json
-[{"id": 41, "kind": "load_shedding_notice", "channel": "app", "body": "…", "sent_at": "…",
-  "actions": [{"label": "OK", "action": "ack"}]}]
+[{"id": 41, "kind": "dr_offer", "channel": "app", "lang": "en", "body": "…", "sent_at": "…", "read": false,
+  "actions": [{"action": "accept", "event_id": "EVT-…"}, {"action": "decline", "event_id": "EVT-…"}]}]
 ```
+- `body` is re-rendered in the `Accept-Language` language when it differs from the household's.
+- `actions`: `accept`/`decline` on DR offers, `override` (with `event_id` `AUTO-AC` / `AUTO-PUMP`) on automated events, `ack` otherwise. The app labels them.
+- `since` returns only alerts sent after it (for polling).
+
+### `POST /api/household/{id}/alerts/{alert_id}/read?run_id&at`
+Marks the alert read at `at` (default: when it was sent).
 
 ### `GET /api/household/{id}/offers?run_id&at`
-DR offers sent to this household (not holdout), with status.
+DR offers sent to this household (never the holdout), and the automated events it is enrolled in, oldest window first.
 ```json
-[{"event_id": "EVT-2026-04-27-Y-1745", "kind": "sms_offer",     // "sms_offer" | "ac_event" | "pump_shift"
-  "level_rs": 50, "window_start": "…", "window_end": "…",
-  "status": "open",                                             // "open" | "accepted" | "declined" | "overridden" | "expired"
-  "verified_kwh": null, "paid_paise": null}]
+[{"event_id": "EVT-2026-04-27-Y-1745", "kind": "sms_offer", "level_rs": 50, "sent_at": "…",
+  "window_start": "…", "window_end": "…", "status": "open", "verified_kwh": null, "paid_paise": null},
+ {"event_id": "AUTO-AC", "kind": "ac_event", "level_rs": 75, "sent_at": "…", "window_start": "…", "window_end": "…",
+  "status": "scheduled", "overridden_at": null, "can_override": true}]
 ```
+- SMS offers: `status` is `open` → `accepted` | `declined` (by reply) | `expired` (window started without a reply). `verified_kwh` / `paid_paise` appear after settlement. `level_rs` 0 is an appeal (no payment).
+- Automated events (`ac_event` → `AUTO-AC`, `pump_shift` → `AUTO-PUMP`, the ledger's `linked_event_id`): `status` is `scheduled` → `active` → `completed`, or `overridden`. `level_rs` is the AC event payment, or the pump fee's daily share (₹100/month ÷ 30). They appear once announced (AC: 3 h before; pump: the night before).
 
 ### `POST /api/household/{id}/offers/{event_id}/reply?run_id`
-Body `{"accept": true}`. Accepted only while `status = open` and before `window_start`. Returns the updated offer.
+Body `{"accept": true}`. `at` defaults to when the offer was sent. Allowed once, while `status = open`: 404 if this household wasn't offered (or is in the holdout), 409 if already replied, not yet sent, or the window has started. Returns the updated offer. Stores the reply on `dr_offer` (`response`, `responded_at`; an accept also sets `replied`, the settlement flag) and on the offer's messages (`YES` / `NO`). An accepted offer is paid only if settlement verifies a reduction.
 
 ### `POST /api/household/{id}/events/{event_id}/override?run_id`
-One-tap override of an **automated** AC event or pump shift. Writes `dr_override` (B2 migration). Settlement pays nothing for an overridden event, and there is no penalty. Returns the updated offer.
+One-tap override of an **automated** AC event or pump shift (`event_id` `AUTO-AC` / `AUTO-PUMP`). `at` defaults to the event's start. Allowed from the announcement until the event ends (409 otherwise; 404 if the household isn't in it). Repeating it is harmless. Writes `dr_override` (migration `002_b_household.sql`) and marks the event's message `STOP`. Settlement pays nothing for an overridden event (`cloud/settlement/run_settlement.settle_automated_dr`), and the earnings endpoint drops the payment straight away. There is no penalty. Returns the updated event.
 
 ### `GET /api/household/{id}/earnings?run_id&at`
 ```json
@@ -59,23 +70,27 @@ One-tap override of an **automated** AC event or pump shift. Writes `dr_override
  "entries": [{"date": "2026-04-27", "type": "dr_incentive", "programme": "sms_offer", "amount_paise": 333, "kwh": 0.75, "event_id": "…"}]}
 ```
 `by_type` uses the ledger's `entry_type` values as they are. `programme` splits `dr_incentive` by where it came from (SMS offer, automated pump shift, automated AC event), derived from `linked_event_id`.
-Backup premises additionally get `"backup_fees_paise"` (what they *pay*), shown separately.
+Backup premises additionally get `"backup_fees_paise"` (what they *pay*), shown separately and not part of `total_paise`. Entries with a zero amount are left out of `entries`; `this_month_paise` is the month of `at`.
 
 ### `GET /api/household/{id}/usage?run_id&at`
-Yesterday's 15-minute import/export (only intervals whose meter data has arrived by `at`), plus a comparison.
+The latest day whose meter data has arrived by `at` (15-minute import/export), plus a comparison.
 ```json
-{"date": "2026-04-26", "intervals": [{"ts_end": "…", "import_kwh": 0.21, "export_kwh": 0.0}],
- "total_import_kwh": 9.4, "similar_homes_median_kwh": 10.1, "evening_share": 0.38}
+{"date": "2026-04-27", "intervals": [{"ts_end": "…", "import_kwh": 0.21, "export_kwh": 0.0}],
+ "total_import_kwh": 8.44, "total_export_kwh": 0.0, "similar_homes_median_kwh": 7.47, "evening_share": 0.301}
 ```
+Similar homes have the same rooftop-PV and business status. `evening_share` is the share imported 18:00–22:00 IST. Before any data has arrived: `"date": null`, empty `intervals` and a `reason`. Only the `normal` run records meter data today.
 
 ### `GET /api/household/{id}/consent` and `POST /api/household/{id}/consent/{purpose}?granted=true|false`
-Same semantics as today's `/api/consent/…`. Purposes: `meter_data_access`, `dr_offers`, `critical_premise_disclosure`, `sensor_hosting`.
+Same semantics as today's `/api/consent/…`. Purposes: `meter_data_access`, `dr_offers`, `critical_premise_disclosure`, `sensor_hosting`. GET lists all four, with `granted` and `changed_at`. Unknown purpose → 422; unknown household → 404. Not run-scoped: consent is current, not replayed.
 
 ### `POST /api/household/{id}/enrol`
-Body `{"programme": "pump_smart_plug" | "ac_ir_blaster" | "sms_offers", "channel": "app"}`. Creates an enrolment request (B2 migration, `enrolment` table, status `requested → installed`). Returns the request.
+Body `{"programme": "pump_smart_plug" | "ac_ir_blaster" | "sms_offers", "channel": "app"}`. Creates an enrolment request (`enrolment` table, status `requested → installed | cancelled`). Repeating a pending request returns it. Returns the request.
+
+### `GET /api/household/{id}/enrolments`
+The household's requests, newest first.
 
 ### `GET /api/demo/households`
-For the app's demo picker: a few representative homes with a one-line description (DR participant, PV home, pump home, AC home, backup premise).
+For the app's demo picker: `[{"household_id", "role", "description", "phase"}]` with roles `dr_participant`, `pv_home`, `pump_home`, `ac_home`, `backup_premise`, chosen from `run_id` (default `normal`), a different home per role where possible.
 
 ## Deprecations
-`/api/citizen/{id}`, `/api/community/{run}`, `/api/dr_eligibility/{id}`, `/api/consent/…` stay until the web citizen page moves to the endpoints above, then they are removed.
+`/api/citizen/{id}`, `/api/community/{run}`, `/api/dr_eligibility/{id}`, `/api/consent/…` stay until the web citizen page moves to the endpoints above, then they are removed. `/api/citizen/{id}` now takes `run_id` (default `normal`), so its offers, earnings and usage no longer repeat once per run.
