@@ -6,7 +6,10 @@ export default function DiscomLayout({ children }: { children: React.ReactNode }
       <RoleHeader
         title="DISCOM dashboard"
         nav={[
-          { href: "/discom", label: "Feeder" },
+          { href: "/discom", label: "Overview" },
+          { href: "/discom/actions", label: "Actions" },
+          { href: "/discom/reliability", label: "Reliability" },
+          { href: "/discom/flexibility", label: "Flexibility (DFPO)" },
           { href: "/discom/impact", label: "Impact & economics" },
         ]}
       />

@@ -1,154 +1,95 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import RecommendationCard, { Recommendation } from "@/components/recommendations/RecommendationCard";
-import { formatRupees } from "@/lib/format";
+import Link from "next/link";
+import DayChart from "@/components/operator/DayChart";
+import RunSelect, { LoadState, useRunParam } from "@/components/operator/RunSelect";
+import { DISCOM_RUNS, Section, Tile, ist, useApi } from "@/components/discom/bits";
 
-const CLOUD_API_URL = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:8030";
-const RUN_IDS = ["normal", "outage", "load_shedding", "surplus"];
-const DFPO_TARGET_SHARE = 0.005; // Karnataka DF/DSM FY26-27 target: 0.5% of peak demand
+type Summary = { peak_loading_pct: number; hours_above_rating: number; hot_spot_max_c: number; ageing_equivalent_hours: number };
+type Transformer = {
+  transformer_kva: number; baseline_run: string | null; ambient_c: number; run: Summary; baseline: Summary | null;
+  avoided?: { hours_above_rating: number; peak_loading_pct: number; ageing_equivalent_hours: number };
+  intervals: { ts_end: string; loading_pct: number; baseline_loading_pct: number | null }[];
+};
+type Tomorrow = {
+  worst_severity: string;
+  events: { title: string; severity: string; start: string; end: string; why: string[]; missed?: boolean; actual: { worst: number | null } | null }[];
+};
+type Rec = { status: string };
 
-type RecWithRun = Recommendation & { runId: string };
-type DrEventSummary = { target_kw: number; n_sent: number; n_accepted: number; n_holdout: number };
-type Household = { id: string; is_critical: boolean; critical_class: string };
+const SEV: Record<string, string> = { high: "var(--leo-bad)", medium: "var(--leo-warn)", low: "var(--leo-ok)" };
 
-export default function DiscomDashboard() {
-  const [recs, setRecs] = useState<RecWithRun[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [drEvents, setDrEvents] = useState<DrEventSummary[]>([]);
-  const [households, setHouseholds] = useState<Household[]>([]);
-  const [ledgerTotal, setLedgerTotal] = useState(0);
-  const [loadError, setLoadError] = useState(false);
+export default function Overview() {
+  const [run, setRun] = useRunParam(DISCOM_RUNS);
+  const t = useApi<Transformer>(`/api/discom/${run}/transformer`);
+  const tm = useApi<Tomorrow>(`/api/discom/${run}/tomorrow`);
+  const recs = useApi<Rec[]>(`/api/recommendations/${run}`);
 
-  const load = async () => {
-    const all = await Promise.all(
-      RUN_IDS.map((runId) =>
-        fetch(`${CLOUD_API_URL}/api/recommendations/${runId}`)
-          .then((r) => r.json())
-          .then((rows: Recommendation[]) => rows.map((r): RecWithRun => ({ ...r, runId })))
-          .catch(() => [] as RecWithRun[])
-      )
-    );
-    setRecs(all.flat());
-    setLoading(false);
-  };
-
-  const loadAll = () => {
-    setLoadError(false);
-    load();
-    fetch(`${CLOUD_API_URL}/api/dr_events/normal`).then((r) => r.json()).then(setDrEvents).catch(() => setLoadError(true));
-    fetch(`${CLOUD_API_URL}/api/households`).then((r) => r.json()).then(setHouseholds).catch(() => setLoadError(true));
-    fetch(`${CLOUD_API_URL}/api/ledger/normal`).then((r) => r.json()).then((d) => setLedgerTotal(d.total_paise)).catch(() => setLoadError(true));
-  };
-
-  useEffect(() => {
-    loadAll();
-  }, []);
-
-  const criticalPremises = households.filter((h) => h.is_critical);
-  const totalTargetKw = drEvents.reduce((s, e) => s + e.target_kw, 0);
-  const totalAccepted = drEvents.reduce((s, e) => s + e.n_accepted, 0);
-  const totalHoldout = drEvents.reduce((s, e) => s + e.n_holdout, 0);
-
-  const open = recs.filter((r) => r.status === "open");
-  const inProgress = recs.filter((r) => r.status === "acknowledged" || r.status === "dispatched");
-  const resolved = recs.filter((r) => r.status === "resolved");
+  const d = t.data;
+  const pts = (key: "loading_pct" | "baseline_loading_pct") =>
+    (d?.intervals ?? []).map((i) => ({ t: new Date(i.ts_end).getTime(), v: i[key] }));
+  const open = (recs.data ?? []).filter((r) => r.status !== "resolved").length;
 
   return (
-    <main id="main-content" className="p-6 max-w-3xl">
-      <h1 className="text-lg font-semibold">DISCOM dashboard</h1>
-      <p className="text-sm text-[var(--leo-text-dim)] mb-6">
-        Action queue: acknowledge → dispatched → resolved. This is the only place LEO&apos;s
-        control boundary becomes visible — the operator recommends, the DISCOM decides.
-      </p>
-
-      {loadError && (
-        <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-md bg-[var(--leo-bad)]/15 text-[var(--leo-bad)] text-sm px-3 py-2">
-          <span>Some reporting data failed to load.</span>
-          <button onClick={loadAll} className="underline shrink-0">
-            Retry
-          </button>
+    <main id="main-content" className="max-w-5xl p-6">
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold">Transformer overview</h1>
+          <p className="text-sm text-[var(--leo-text-dim)]">How loaded the distribution transformer is, how fast it is ageing, and what LEO changed.</p>
         </div>
-      )}
-
-      {loading && <p className="text-sm text-[var(--leo-text-dim)]">Loading…</p>}
-
-      {!loading && recs.length === 0 && (
-        <p className="text-sm text-[var(--leo-text-dim)]">
-          No open recommendations — run <code>python -m cloud.recommendations</code> after a
-          recorded run to generate some.
-        </p>
-      )}
-
-      {open.length > 0 && (
-        <section className="mb-6">
-          <h2 className="text-sm font-medium text-[var(--leo-text-dim)] mb-2">Open ({open.length})</h2>
-          <div className="flex flex-col gap-3">
-            {open.map((r) => (
-              <RecommendationCard key={r.rec_id} runId={r.runId} rec={r} onAdvance={load} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {inProgress.length > 0 && (
-        <section className="mb-6">
-          <h2 className="text-sm font-medium text-[var(--leo-text-dim)] mb-2">
-            In progress ({inProgress.length})
-          </h2>
-          <div className="flex flex-col gap-3">
-            {inProgress.map((r) => (
-              <RecommendationCard key={r.rec_id} runId={r.runId} rec={r} onAdvance={load} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {resolved.length > 0 && (
-        <section className="mb-10">
-          <h2 className="text-sm font-medium text-[var(--leo-text-dim)] mb-2">
-            Resolved ({resolved.length})
-          </h2>
-          <div className="flex flex-col gap-3 opacity-60">
-            {resolved.map((r) => (
-              <RecommendationCard key={r.rec_id} runId={r.runId} rec={r} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      <h2 className="text-sm font-medium text-[var(--leo-text-dim)] mb-3 mt-4">Reporting (static)</h2>
-      <div className="grid grid-cols-2 gap-4">
-        <div className="rounded-lg border border-[var(--leo-border)] bg-[var(--leo-panel)] p-4">
-          <p className="text-xs text-[var(--leo-text-dim)]">Verified flexibility vs holdout</p>
-          <p className="text-xl font-semibold">{totalTargetKw.toFixed(1)} kW target</p>
-          <p className="text-xs text-[var(--leo-text-dim)] mt-1">
-            {totalAccepted} accepted · {totalHoldout} held out for programme-level verification
-          </p>
-        </div>
-        <div className="rounded-lg border border-[var(--leo-border)] bg-[var(--leo-panel)] p-4">
-          <p className="text-xs text-[var(--leo-text-dim)]">DFPO progress</p>
-          <p className="text-xl font-semibold">{formatRupees(ledgerTotal)} settled</p>
-          <p className="text-xs text-[var(--leo-text-dim)] mt-1">
-            target: {(DFPO_TARGET_SHARE * 100).toFixed(1)}% of peak demand (Karnataka FY26-27)
-          </p>
-        </div>
-        <div className="rounded-lg border border-[var(--leo-border)] bg-[var(--leo-panel)] p-4">
-          <p className="text-xs text-[var(--leo-text-dim)]">Registered critical premises</p>
-          <p className="text-xl font-semibold">{criticalPremises.length}</p>
-          <p className="text-xs text-[var(--leo-text-dim)] mt-1">
-            {criticalPremises.map((h) => h.critical_class).join(", ") || "none registered"}
-          </p>
-        </div>
-        <div className="rounded-lg border border-[var(--leo-border)] bg-[var(--leo-panel)] p-4">
-          <p className="text-xs text-[var(--leo-text-dim)]">Planning insight</p>
-          <p className="text-sm mt-1">
-            Phase Y sags below the voltage floor (down to ~216V on a 250V nominal) for most of the
-            day — a heavily loaded phase on an undersized transformer. LEO&apos;s 7.5kW battery and DR
-            offers can&apos;t close a gap that size locally; see the open recommendation above (raise tap).
-          </p>
-        </div>
+        <RunSelect runs={DISCOM_RUNS} value={run} onChange={setRun} />
       </div>
+
+      <LoadState error={t.error} loading={t.loading} onRetry={t.reload} />
+
+      {d && (
+        <>
+          <div className="mb-8 grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Tile label="Peak loading" value={`${d.run.peak_loading_pct.toFixed(0)}%`} tone={d.run.peak_loading_pct > 100 ? "bad" : "ok"}
+              sub={d.baseline ? `${d.baseline.peak_loading_pct.toFixed(0)}% without LEO` : `${d.transformer_kva} kVA transformer`} />
+            <Tile label="Hours above rating" value={d.run.hours_above_rating.toFixed(2)} tone={d.run.hours_above_rating > 0 ? "bad" : "ok"}
+              sub={d.baseline ? `${d.baseline.hours_above_rating.toFixed(2)} without LEO` : undefined} />
+            <Tile label="Ageing (equivalent hours)" value={d.run.ageing_equivalent_hours.toFixed(1)}
+              sub={d.avoided ? `${d.avoided.ageing_equivalent_hours.toFixed(1)} h avoided vs no LEO` : "24 h of life = 24 at rated temperature"} />
+            <Tile label="Hot-spot peak" value={`${d.run.hot_spot_max_c.toFixed(0)} °C`} sub={`ambient ${d.ambient_c.toFixed(0)} °C, IEEE C57.91 model`} />
+          </div>
+
+          <Section title="Loading through the day" note="Worst phase, % of the transformer's per-phase rating. Above the red line the transformer is overloaded.">
+            <DayChart
+              label="Transformer loading with and without LEO"
+              series={[
+                ...(d.baseline ? [{ key: "base", label: "Without LEO", color: "#93a1b0", dash: "5 4", points: pts("baseline_loading_pct") }] : []),
+                { key: "leo", label: run === "baseline" ? "Run" : "With LEO", color: "#3ba9ff", points: pts("loading_pct") },
+              ]}
+              t0={pts("loading_pct")[0]?.t ?? 0} t1={pts("loading_pct").at(-1)?.t ?? 1}
+              yMin={0} yMax={Math.max(150, Math.ceil(Math.max(d.run.peak_loading_pct, d.baseline?.peak_loading_pct ?? 0) / 25) * 25)}
+              yStep={25} unit="%" refs={[{ v: 100, label: "rating" }]}
+            />
+          </Section>
+        </>
+      )}
+
+      <Section title="Tomorrow" note="What the day-ahead forecast expects for this day.">
+        <LoadState error={tm.error} loading={false} onRetry={tm.reload} />
+        {tm.data && tm.data.events.length === 0 && <p className="text-sm text-[var(--leo-text-dim)]">No stress events forecast.</p>}
+        <ul className="flex flex-col gap-2">
+          {tm.data?.events.map((e, i) => (
+            <li key={i} className="rounded-lg border border-[var(--leo-border)] bg-[var(--leo-panel)] p-3 text-sm">
+              <div className="flex items-center gap-2">
+                <span className="inline-block h-2 w-2 rounded-full" style={{ background: SEV[e.severity] ?? "var(--leo-warn)" }} aria-hidden />
+                <span className="font-medium">{e.title}</span>
+                <span className="text-xs text-[var(--leo-text-dim)]">{ist(e.start)} to {ist(e.end)} IST</span>
+              </div>
+              {e.why.length > 0 && <p className="mt-1 text-xs text-[var(--leo-text-dim)]">{e.why.join(". ")}</p>}
+            </li>
+          ))}
+        </ul>
+      </Section>
+
+      <p className="text-sm">
+        <Link className="underline" href={`/discom/actions?run=${run}`}>{open} open recommendation{open === 1 ? "" : "s"}</Link>
+        <span className="text-[var(--leo-text-dim)]"> need a DISCOM decision.</span>
+      </p>
     </main>
   );
 }
