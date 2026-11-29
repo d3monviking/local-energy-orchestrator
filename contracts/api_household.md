@@ -89,6 +89,9 @@ Body `{"programme": "pump_smart_plug" | "ac_ir_blaster" | "sms_offers", "channel
 ### `GET /api/household/{id}/enrolments`
 The household's requests, newest first.
 
+### `POST /api/sms/inbound`
+An SMS reply, forwarded by the SMS provider (C-4). Body `{"message_id": 812, "from": "HH-013", "body": "YES", "received_at": "…"}`, where `message_id` is ours (sent to the provider as `meta.message_id`) and `received_at` is optional (without it the reply and override defaults above apply). 404 if no SMS with that id was sent to `from`; 422 without `message_id` / `body`. Otherwise 200 `{"action": "accept" | "decline" | "override" | null, "applied": bool, "detail": …}`: the same rules as the reply and override endpoints. A reply that can't be applied (too late, already replied) is stored on the message and reported with `applied: false`, so the provider doesn't retry it.
+
 ### `GET /api/demo/households`
 For the app's demo picker: `[{"household_id", "role", "description", "phase"}]` with roles `dr_participant`, `pv_home`, `pump_home`, `ac_home`, `backup_premise`, chosen from `run_id` (default `normal`), a different home per role where possible.
 

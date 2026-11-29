@@ -4,13 +4,19 @@ Real interface preserved: a REST send endpoint, a delivery log, and
 inbound replies. In deployment this becomes an SMS/IVR gateway; nothing
 upstream (DR engine, outage alerts) needs to change to swap it in.
 
-sim/personas.py (Day 3) posts replies here on behalf of simulated
-households; the citizen app and operator console both read /messages.
+Replies (POST /messages/{id}/reply) are forwarded to INBOUND_URL when it
+is set (the cloud's /api/sms/inbound), the way a real gateway calls a
+webhook, with our message id from the send's meta. The forwarding result
+is kept on the message as `forwarded`.
 """
 
 from __future__ import annotations
 
 import itertools
+import json
+import os
+import urllib.error
+import urllib.request
 from datetime import datetime
 from typing import Literal
 
@@ -42,6 +48,28 @@ class SendRequest(BaseModel):
 
 class ReplyRequest(BaseModel):
     body: str
+    # Simulated time of the reply (as `sent_at` on send). Without it the
+    # mock stamps its own clock.
+    at: datetime | None = None
+
+
+INBOUND_URL = os.environ.get("INBOUND_URL")
+
+
+def _forward(record: dict) -> dict:
+    """Pass a reply on to the cloud. Never raises: the reply is already
+    stored here, and the result is recorded for whoever looks."""
+    payload = {"message_id": record["meta"].get("message_id"), "provider_id": record["id"],
+               "from": record["to"], "body": record["reply"], "received_at": record["replied_at"]}
+    req = urllib.request.Request(INBOUND_URL, data=json.dumps(payload).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return {"status": r.status, **json.loads(r.read() or b"{}")}
+    except urllib.error.HTTPError as e:
+        return {"status": e.code, "detail": e.read().decode(errors="replace")[:300]}
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return {"status": None, "detail": str(e)[:300]}
 
 
 @app.post("/send")
@@ -83,7 +111,9 @@ def reply(msg_id: int, req: ReplyRequest) -> dict:
         raise HTTPException(404, "message not found")
     record = _messages[msg_id]
     record["reply"] = req.body
-    record["replied_at"] = sim_now().isoformat()
+    record["replied_at"] = (req.at or sim_now()).isoformat()
+    if INBOUND_URL and record["meta"].get("message_id") is not None:
+        record["forwarded"] = _forward(record)
     return record
 
 
