@@ -26,15 +26,22 @@ For a deployed API, set `EXPO_PUBLIC_API_URL` before `npx expo start`.
 ## Using the demo
 
 - **Pick a household:** a power-saving participant, a solar home, a pump home, an AC home, or a critical premise (kept on backup in an outage).
-- **Choose a recorded day and a moment** with the blue replay bar on each screen, for example "Scheduled power cut" at "Evening, 7:50 pm". Every screen then shows what that home knew at that moment.
-- **Language** (English / ಕನ್ನಡ) and **large text** are in Settings.
+- **Choose a recorded day and a moment** with the green replay bar on each screen, for example "Scheduled power cut" at "Evening, 7:50 pm". Every screen then shows what that home knew at that moment.
+- **Act on offers:** open an offer to answer YES or NO (before its window starts), or opt out of an automatic AC or pump event (until it ends). Replies are saved against the recorded day, at the replay moment.
+- **Profile:** language (English / ಕನ್ನಡ), large text, data and consent toggles, joining a programme, switching household.
 
 ## Layout
 
 ```
-src/app/            screens (Expo Router): (tabs)/ Home, Alerts, Offers, Earnings, More; picker, settings, usage, consent
-src/api/            types.ts (from the C-3 contract), client.ts (requests + offline cache)
-src/components/ui.tsx  shared building blocks
+src/app/            screens (Expo Router)
+  (tabs)/           Home, Offers, Usage, Wallet, Profile
+  offer/[id].tsx    one offer or automated event, with reply / opt-out
+  alerts, consents, enrol, settings (replay + server), picker (welcome)
+src/api/            types.ts (from the C-3 contract), client.ts (reads with offline cache, actions)
+src/components/ui.tsx  design building blocks (cards, pills, buttons, segmented control, replay bar)
+src/theme.ts        design colours, fonts (Plus Jakarta Sans, JetBrains Mono), spacing
+src/icons.ts        the Lucide icons used, imported one by one (keeps the bundle small)
+src/offers.ts       how offers and events are shown (icon, title, status)
 src/state.tsx       household, replay run/moment, language, text size (saved on the phone)
 src/replay.ts       replay moments and IST formatting
 src/i18n.ts         English and Kannada UI strings (Kannada needs native-speaker review)
