@@ -9,6 +9,7 @@ streams never edit the same file:
                   dispatch, sensors, backup circuit
     discom.py     DISCOM dashboard: recommendations, impact and economics
     household.py  household app: consent, DR eligibility, community, summary
+    replay.py     the shared replay clock (C-2)
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from cloud import db
-from cloud.routes import discom, household, operator, shared
+from cloud.routes import discom, household, operator, replay, shared
 
 
 @asynccontextmanager
@@ -53,5 +54,5 @@ def health() -> dict:
     return {"status": "ok", "service": "cloud"}
 
 
-for module in (shared, operator, discom, household):
+for module in (shared, operator, discom, household, replay):
     app.include_router(module.router)

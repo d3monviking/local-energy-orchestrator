@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import DayChart, { type Series } from "@/components/operator/DayChart";
 import PhaseChip from "@/components/operator/PhaseChip";
 import RunSelect, { LoadState, getJSON, useRunParam } from "@/components/operator/RunSelect";
+import { ReplayBar, useReplay } from "@/components/replay/Replay";
 import { fmtTime, ms, type RunMeta } from "@/components/operator/types";
 
 const RUNS = ["normal", "load_shedding", "outage", "surplus"];
@@ -27,6 +28,8 @@ export default function LiveOperations() {
   const [dispatch, setDispatch] = useState<DispatchRow[] | null>(null);
   const [sensors, setSensors] = useState<SensorRow[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [follow, setFollow] = useState(false);
+  const replay = useReplay(run, follow);
 
   const load = useCallback(async () => {
     setError(null);
@@ -89,6 +92,7 @@ export default function LiveOperations() {
         <RunSelect runs={RUNS} value={run} onChange={setRun} />
       </div>
 
+      <div className="mt-4"><ReplayBar follow={follow} setFollow={setFollow} replay={replay} /></div>
       <LoadState error={error} loading={!error && !dispatch} onRetry={load} />
 
       {dispatch && meta && (
@@ -96,14 +100,14 @@ export default function LiveOperations() {
           <section aria-labelledby="soc" className="mt-8">
             <h2 id="soc" className="text-lg font-semibold">Battery charge</h2>
             <p className="mb-2 text-sm text-[var(--leo-text-dim)]">Percent of each phase battery&apos;s capacity, kept between 15% and 90% to protect the cells.</p>
-            <DayChart series={soc} t0={t0} t1={t1} yMin={0} yMax={100} yStep={25} unit="%" label="Battery charge by phase through the day" />
+            <DayChart series={soc} t0={t0} t1={t1} yMin={0} yMax={100} yStep={25} unit="%" label="Battery charge by phase through the day" nowT={replay.simMs} />
           </section>
 
           <section aria-labelledby="volts" className="mt-10">
             <h2 id="volts" className="text-lg font-semibold">Voltage at the far end of each phase</h2>
             <p className="mb-2 text-sm text-[var(--leo-text-dim)]">The last home on the line sees the lowest voltage in the evening and the highest at sunny middays. Gaps mean no supply.</p>
             <DayChart series={volts} t0={t0} t1={t1} yMin={vMin} yMax={vMax} yStep={10} unit="V" height={240}
-              refs={[{ v: 265, label: "upper limit 265 V" }, { v: 235, label: "lower limit 235 V" }]} label="Far-end voltage by phase through the day" />
+              refs={[{ v: 265, label: "upper limit 265 V" }, { v: 235, label: "lower limit 235 V" }]} label="Far-end voltage by phase through the day" nowT={replay.simMs} />
           </section>
 
           <section aria-labelledby="live-fixes" className="mt-10">

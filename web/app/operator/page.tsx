@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import FeederMap from "@/components/map/FeederMap";
+import { ReplayBar, useReplay } from "@/components/replay/Replay";
 import Timeline, { TimelineEventKind, TimelineEventMarker } from "@/components/timeline/Timeline";
 import ForecastPanel from "@/components/operator/ForecastPanel";
 import ActionLog from "@/components/operator/ActionLog";
@@ -96,6 +97,14 @@ export default function OperatorHome() {
   }, []);
 
   const run = catalog.find((r) => r.run_id === runId);
+
+  // Following the shared replay clock (C-2): the timeline seeks to it, about once a second.
+  const [follow, setFollow] = useState(false);
+  const replay = useReplay(runId, follow);
+  const followSec = replay.simMs != null ? Math.floor(replay.simMs / 1000) : null;
+  useEffect(() => {
+    if (followSec != null) setSeek({ ts: new Date(followSec * 1000).toISOString(), nonce: followSec });
+  }, [followSec]);
 
   useEffect(() => {
     if (!run) return;
@@ -370,6 +379,8 @@ export default function OperatorHome() {
           <ActionLog items={actions} currentTs={currentTs} startTs={run.sim_start} playing={playing} onSeek={doSeek} />
         </div>
       )}
+
+      <div className="mx-4 mt-3"><ReplayBar follow={follow} setFollow={setFollow} replay={replay} /></div>
 
       {run && (
         <Timeline key={run.run_id} runId={run.run_id} startTs={run.sim_start} endTs={run.sim_end}

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import DayChart from "@/components/operator/DayChart";
 import RunSelect, { LoadState, useRunParam } from "@/components/operator/RunSelect";
+import { ReplayBar, useReplay } from "@/components/replay/Replay";
+import { useState } from "react";
 import { DISCOM_RUNS, Section, Tile, ist, useApi } from "@/components/discom/bits";
 
 type Summary = { peak_loading_pct: number; hours_above_rating: number; hot_spot_max_c: number; ageing_equivalent_hours: number };
@@ -21,6 +23,8 @@ const SEV: Record<string, string> = { high: "var(--leo-bad)", medium: "var(--leo
 
 export default function Overview() {
   const [run, setRun] = useRunParam(DISCOM_RUNS);
+  const [follow, setFollow] = useState(false);
+  const replay = useReplay(run, follow);
   const t = useApi<Transformer>(`/api/discom/${run}/transformer`);
   const tm = useApi<Tomorrow>(`/api/discom/${run}/tomorrow`);
   const recs = useApi<Rec[]>(`/api/recommendations/${run}`);
@@ -40,6 +44,7 @@ export default function Overview() {
         <RunSelect runs={DISCOM_RUNS} value={run} onChange={setRun} />
       </div>
 
+      <ReplayBar follow={follow} setFollow={setFollow} replay={replay} />
       <LoadState error={t.error} loading={t.loading} onRetry={t.reload} />
 
       {d && (
@@ -63,7 +68,7 @@ export default function Overview() {
               ]}
               t0={pts("loading_pct")[0]?.t ?? 0} t1={pts("loading_pct").at(-1)?.t ?? 1}
               yMin={0} yMax={Math.max(150, Math.ceil(Math.max(d.run.peak_loading_pct, d.baseline?.peak_loading_pct ?? 0) / 25) * 25)}
-              yStep={25} unit="%" refs={[{ v: 100, label: "rating" }]}
+              yStep={25} unit="%" refs={[{ v: 100, label: "rating" }]} nowT={replay.simMs}
             />
           </Section>
         </>

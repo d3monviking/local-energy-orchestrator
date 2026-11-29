@@ -2,7 +2,7 @@
 
 Served by `cloud/routes/discom.py` (DISCOM) and the replay module (C-2). Owner: Grid & DISCOM stream.
 
-**Status: draft, to be agreed on Day 0.** The replay clock (C-2) is the contract the Household stream depends on; the DISCOM endpoints are consumed only by the DISCOM dashboard.
+**Status: C-2 and the DISCOM endpoints are built.** The replay clock (C-2) is the contract the Household stream depends on; the DISCOM endpoints are consumed only by the DISCOM dashboard.
 
 ---
 
@@ -12,11 +12,13 @@ One shared "now" for replaying a recorded run, so the operator map, the DISCOM d
 
 | Call | Effect |
 |---|---|
-| `GET /api/replay/state` | `{"run_id": "outage", "sim_time": "2026-04-27T14:05:00Z", "speed": 360, "playing": true, "updated_at": "…"}`. `speed` = simulated seconds per real second (360 = 1 h per 10 s). |
-| `POST /api/replay/load` `{"run_id"}` | select a run; `sim_time` = run start, paused |
-| `POST /api/replay/play` / `pause` | |
-| `POST /api/replay/seek` `{"sim_time"}` | jump |
-| `POST /api/replay/speed` `{"speed"}` | |
+| `GET /api/replay/state` | `{"run_id", "sim_time", "speed", "playing", "sim_start", "sim_end", "updated_at"}`. `speed` = simulated seconds per real second (360 = 1 h per 10 s). Before anything is loaded, `run_id` and `sim_time` are null. |
+| `POST /api/replay/load` `{"run_id"}` | select a run; `sim_time` = run start, paused. Unknown run: 404. |
+| `POST /api/replay/play` / `pause` | 409 if no run is loaded. Playing from the end starts over. |
+| `POST /api/replay/seek` `{"sim_time"}` | jump. Needs a timezone, within the run (422 otherwise). |
+| `POST /api/replay/speed` `{"speed"}` | `0 < speed <= 3600`; keeps the current moment. |
+
+The clock stops at the end of the run (`playing` becomes false). State is in the API process's memory (one clock for everyone); a restart returns it to "no run loaded". It is **separate from the gateway's tick clock** (`sim/clock.py`), which only steps the simulation while a run is being recorded: do not follow `/now` for replay.
 
 Clients poll `state` every 1–2 s and compute the current time locally between polls (`sim_time + speed × elapsed` while playing). They then pass that time as `at` to every read. Until this exists, clients pass `at` explicitly.
 

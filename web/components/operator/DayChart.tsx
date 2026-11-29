@@ -9,10 +9,12 @@ const fmtHM = (t: number) =>
 
 /** A day on an IST axis: several labelled lines, reference lines, and a read-out on hover. */
 export default function DayChart({
-  series, t0, t1, yMin, yMax, yStep, unit, refs = [], height = 220, label,
+  series, t0, t1, yMin, yMax, yStep, unit, refs = [], height = 220, label, nowT = null,
 }: {
   series: Series[]; t0: number; t1: number; yMin: number; yMax: number; yStep: number; unit: string;
   refs?: { v: number; label: string }[]; height?: number; label: string;
+  /** The shared replay's now: points after it are hidden and a cursor is drawn. */
+  nowT?: number | null;
 }) {
   const [hoverT, setHoverT] = useState<number | null>(null);
   const ref = useRef<SVGSVGElement>(null);
@@ -32,7 +34,7 @@ export default function DayChart({
   const path = (s: Series) => {
     let d = "", pen = false;
     for (const p of s.points) {
-      if (p.v == null) { pen = false; continue; }
+      if (p.v == null || (nowT != null && p.t > nowT)) { pen = false; continue; }
       d += `${pen ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`;
       pen = true;
     }
@@ -97,6 +99,7 @@ export default function DayChart({
         {ticks.map((t) => (
           <text key={t} x={x(t)} y={H - 4} fontSize={12} textAnchor="middle" fill="#93a1b0">{fmtHM(t)}</text>
         ))}
+        {nowT != null && nowT >= t0 && nowT <= t1 && <line x1={x(nowT)} x2={x(nowT)} y1={TOP} y2={TOP + MAIN} stroke="#2fbf71" strokeWidth={1.5} />}
         {hoverT != null && <line x1={x(hoverT)} x2={x(hoverT)} y1={TOP} y2={TOP + MAIN} stroke="#7cc4ff" />}
       </svg>
     </figure>
