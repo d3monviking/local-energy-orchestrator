@@ -714,3 +714,70 @@ async def demo_households(run_id: str = "normal") -> list[dict]:
             seen.add(hid)
             out.append({"household_id": hid, "role": role, "description": text, "phase": phases.get(hid)})
     return out
+
+
+# --- Inbound SMS (C-4) -------------------------------------------------------
+# The SMS provider (mocks/sms_service.py today) forwards each reply here, the
+# way a real gateway calls a webhook. A reply is matched to the message it
+# answers by our message id (sent to the provider as meta.message_id), then
+# acted on with the same rules as the app: YES / NO on a DR offer, STOP on an
+# automated AC or pump event. Anything else is only stored.
+
+_REPLY_WORDS = {
+    "YES": "yes", "Y": "yes", "OK": "yes", "HAAN": "yes", "ಹೌದು": "yes",
+    "NO": "no", "N": "no", "ಇಲ್ಲ": "no", "ಬೇಡ": "no",
+    "STOP": "stop", "ನಿಲ್ಲಿಸಿ": "stop",
+}
+
+
+def _reply_word(text: str) -> str | None:
+    words = text.strip().split()
+    return _REPLY_WORDS.get(words[0].strip(".,!").upper()) if words else None
+
+
+@router.post("/api/sms/inbound")
+async def sms_inbound(body: dict = Body(..., examples=[{"message_id": 812, "from": "HH-013", "body": "YES",
+                                                         "received_at": "2026-04-26T16:30:00Z"}])) -> dict:
+    """An SMS reply. Body: `message_id` (ours), `from` (household id),
+    `body` (the text), optional `received_at` (simulated time; without it
+    the same defaults as the app apply). 404 if the message doesn't exist
+    or wasn't sent to `from`. Otherwise 200 with what was done:
+    `{"action": "accept"|"decline"|"override"|null, "applied": bool, "detail"}`;
+    a reply that can't be applied (too late, already replied) is stored and
+    reported with `applied: false`, so the provider doesn't retry it."""
+    text = body.get("body")
+    if not isinstance(body.get("message_id"), int) or not isinstance(text, str):
+        raise HTTPException(422, 'body must include "message_id" (int) and "body" (str)')
+    at = _parse_ts(body.get("received_at"))
+    async with db.pool().acquire() as conn:
+        msg = await conn.fetchrow("SELECT id, run_id, household_id, kind, dedupe_key FROM message "
+                                  "WHERE id = $1 AND channel = 'sms'", body["message_id"])
+        if msg is None or (body.get("from") is not None and body["from"] != msg["household_id"]):
+            raise HTTPException(404, "no SMS with that id was sent to that household")
+
+    word = _reply_word(text)
+    run_id, hh, kind, key = msg["run_id"], msg["household_id"], msg["kind"], msg["dedupe_key"] or ""
+    action = None
+    if kind == "dr_offer" and key.startswith("offer-") and word in ("yes", "no", "stop"):
+        action = "accept" if word == "yes" else "decline"
+    elif kind in ("dr_auto_ac", "dr_auto_shift") and word in ("no", "stop"):
+        action = "override"
+
+    detail = None
+    if action is not None:
+        try:
+            if action == "override":
+                await household_override(hh, "AUTO-AC" if kind == "dr_auto_ac" else "AUTO-PUMP", run_id, at, channel="sms")
+            else:
+                await household_offer_reply(hh, key[len("offer-"):], run_id, at, body={"accept": action == "accept"})
+            return {"action": action, "applied": True, "detail": None}
+        except HTTPException as e:
+            detail = e.detail
+
+    # Not acted on: keep the text on the SMS it answers. Without a time, use
+    # the SMS's sending time (as the app's reply does), not the wall clock:
+    # the run is a recorded day.
+    async with db.pool().acquire() as conn:
+        await conn.execute("UPDATE message SET reply = $1, replied_at = coalesce($2, sent_at) WHERE id = $3",
+                           text.strip(), at, msg["id"])
+    return {"action": action, "applied": False, "detail": detail}

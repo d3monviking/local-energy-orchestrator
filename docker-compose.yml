@@ -53,6 +53,7 @@ services:
     ports: ["8012:8012"]
     environment:
       CLOCK_URL: http://clock:8010
+      INBOUND_URL: http://cloud:8030/api/sms/inbound   # replies go to the cloud like a gateway webhook
     depends_on: [clock]
 
   # The edge gateway: ingests sensors (MQTT), commands the inverters and

@@ -103,3 +103,10 @@ Scopes: `upstream` / `all` → everyone, `phase:X` → that phase, `local:<bus>`
 **DR offers** are sent by the DR engine itself (`cloud/dr_engine/selection.run_dr_event`) through `notify` (kind `dr_offer`, dedupe key `offer-<event_id>`), at `window_start − hours_notice`. `dr_offer.sent_at` is set only when the SMS was delivered. Re-running an event that already has offer rows (a partial `sim.loop` recording does) messages nobody new, so the holdout is never offered. The alert job also gives every offer recorded as sent its message, which covers runs whose offers `sim/loop.py` copies from `normal`. It repairs pre-B1b offers whose `sent_at` was the SMS mock's wall clock to `window_start − 20 h`.
 
 **Replies:** `cloud.messaging.record_reply(conn, run_id, household_id, dedupe_key, reply, at)` stores a YES/STOP on the message. Acting on it (accept the offer, override the event) is the household API's job (B2).
+
+**SMS replies:** the SMS provider forwards each reply to `POST /api/sms/inbound` (like a gateway webhook; the mock does it when `INBOUND_URL` is set, as in docker-compose). It is matched to the SMS it answers by our message id, which `notify` sends to the provider as `meta.message_id`. Then it is acted on with the app's rules:
+- **YES** on a DR offer accepts it; **NO** or **STOP** declines it.
+- **STOP** or **NO** on an automated AC or pump event opts out (`dr_override.channel = 'sms'`).
+- Any other text is only stored on the message.
+
+Kannada replies (ಹೌದು, ಇಲ್ಲ / ಬೇಡ, ನಿಲ್ಲಿಸಿ) count as YES, NO and STOP. The mock's `POST /messages/{id}/reply` takes an optional simulated `at`, as `/send` takes `sent_at`.
