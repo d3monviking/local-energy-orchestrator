@@ -31,6 +31,9 @@ Served by `cloud/routes/household.py`. Owner: Household stream. Consumers: the A
 - `grid` is `"backup"` from the premise's `backup_start` until its own `restore`, even after the grid has returned for everyone else (`outage` is then null).
 - `tonight` is the best 2-hour evening window of the day-ahead forecast. It is null before the forecast is issued (D-1 19:30 IST) and after the peak has passed. `stress` is peak kW / transformer kVA: ≥ 0.9 high, ≥ 0.7 medium.
 - `next_action` priority: backup limit, then an open DR offer, then an automated event that can still be overridden.
+- `tonight` also has `confidence` (`high` / `medium` / `low`, from the p10–p90 band at the peak relative to p50) and `hourly`: the forecast strip, one entry per full IST hour of the day (06:00–04:00), `{"start", "p10_kw", "p50_kw", "p90_kw", "stress"}`, transformer total.
+- `scheduled_cut`: a DISCOM load-shedding notice, `{"notified_at", "start", "end", "reason"}`, from the notice until the cut ends; else null.
+- `battery`: the community battery block on this home's phase at `at` (its last dispatch step by then), `{"block_id", "phase", "as_of", "soc_pct", "kwh", "capacity_kwh", "usable_pct", "mode", "state"}` with `state` `charging` / `discharging` / `idle`; `usable_pct` is the share left above the controller's floor. Null for runs without LEO.
 
 ### `GET /api/household/{id}/alerts?run_id&at&since`
 Alert feed, newest first: rows of the `message` table (contracts/events.md C-4) with `sent_at <= at`.
@@ -70,7 +73,11 @@ One-tap override of an **automated** AC event or pump shift (`event_id` `AUTO-AC
  "entries": [{"date": "2026-04-27", "type": "dr_incentive", "programme": "sms_offer", "amount_paise": 333, "kwh": 0.75, "event_id": "…"}]}
 ```
 `by_type` uses the ledger's `entry_type` values as they are. `programme` splits `dr_incentive` by where it came from (SMS offer, automated pump shift, automated AC event), derived from `linked_event_id`.
+Each entry has an `id` (for the detail below). `pool` is the latest settled day's pooled payments (solar absorbed, battery rebate), which are paid from the period budget after contractual DR payments and scaled to fit: `{"date", "scaling_factor", "period_budget_paise", "matched_kwh", "paid_paise"}`, or null. With a scaling factor of 0 those entries are ₹0 and so not in `entries`; `pool` is how the app explains that.
 Backup premises additionally get `"backup_fees_paise"` (what they *pay*), shown separately and not part of `total_paise`. Entries with a zero amount are left out of `entries`; `this_month_paise` is the month of `at`.
+
+### `GET /api/household/{id}/earnings/{entry_id}?run_id&at`
+One ledger entry, "why this amount": `{"id", "date", "type", "basis", "amount_paise", "matched_kwh", "deficit_kwh", "rank", "ranked_of", "scaling_factor", "period_budget_paise", "event_id", "offer", "running_balance_paise"}`. `basis` is `verified_reduction` (SMS offer), `ac_event`, `pump_fee`, `solar_absorbed`, `battery_rebate` or `backup_fee`. `offer` (SMS offers only) is `{"event_id", "level_rs", "window_start", "window_end", "verified_kwh"}`. `rank` / `ranked_of` are the household's place among that day's entries of the type (battery rebates). 404 if the entry isn't this household's or isn't settled yet at `at`.
 
 ### `GET /api/household/{id}/usage?run_id&at`
 The latest day whose meter data has arrived by `at` (15-minute import/export), plus a comparison.
@@ -92,8 +99,22 @@ The household's requests, newest first.
 ### `POST /api/sms/inbound`
 An SMS reply, forwarded by the SMS provider (C-4). Body `{"message_id": 812, "from": "HH-013", "body": "YES", "received_at": "…"}`, where `message_id` is ours (sent to the provider as `meta.message_id`) and `received_at` is optional (without it the reply and override defaults above apply). 404 if no SMS with that id was sent to `from`; 422 without `message_id` / `body`. Otherwise 200 `{"action": "accept" | "decline" | "override" | null, "applied": bool, "detail": …}`: the same rules as the reply and override endpoints. A reply that can't be applied (too late, already replied) is stored on the message and reported with `applied: false`, so the provider doesn't retry it.
 
+### `GET /api/household/{id}/community?run_id&at`
+The neighbourhood as this household sees it at `at`:
+```json
+{"run_id": "load_shedding", "at": "…", "batteries": [/* as home.battery, one per block */],
+ "paid_out_paise": 119493, "households_paid": 33,
+ "backup": {"premises_registered": 6, "premises_served": 6, "premise_minutes": 300, "kwh": 7.0,
+            "shown": [{"category": "health", "priority_class": 1}]},
+ "recent_events": [{"kind": "backup_start", "ts": "…"}]}
+```
+`paid_out_paise` counts settled entries only. `backup.shown` lists only premises that granted `critical_premise_disclosure`, by category, never names or ids. `premise_minutes` adds up each premise's time on backup so far. `recent_events`: the last 8 community events in this home's scope, newest first.
+
+### `GET /api/household/{id}/profile`
+`{"household_id", "phase", "bus_id", "lang", "sanctioned_load_kw", "has_pv", "pv_kwp", "is_business", "enrolled_at", "backup"}`, where `backup` is `{"category", "priority_class", "max_current_a"}` for a critical premise, else null. Not run-scoped.
+
 ### `GET /api/demo/households`
 For the app's demo picker: `[{"household_id", "role", "description", "phase"}]` with roles `dr_participant`, `pv_home`, `pump_home`, `ac_home`, `backup_premise`, chosen from `run_id` (default `normal`), a different home per role where possible.
 
 ## Deprecations
-`/api/citizen/{id}`, `/api/community/{run}`, `/api/dr_eligibility/{id}`, `/api/consent/…` stay until the web citizen page moves to the endpoints above, then they are removed. `/api/citizen/{id}` now takes `run_id` (default `normal`), so its offers, earnings and usage no longer repeat once per run.
+`/api/citizen/{id}`, `/api/community/{run}`, `/api/dr_eligibility/{id}`, `/api/consent/…` stay until the web citizen page moves to the endpoints above, then they are removed. `/api/citizen/{id}` now takes `run_id` (default `normal`), so its offers, earnings and usage no longer repeat once per run. `/api/community/{run}` now reads the asked-for run's outage and backup (it used to read the `outage` run whatever was asked); the household app uses `/api/household/{id}/community` instead.

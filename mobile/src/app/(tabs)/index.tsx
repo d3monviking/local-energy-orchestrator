@@ -1,11 +1,12 @@
 // Home: is the power on, what's happening tonight, what to do.
 import { router, useFocusEffect } from 'expo-router';
-import { Bell, ChevronRight, ClipboardList, Gauge, History, Lightbulb, ShieldCheck, Zap, type LucideIcon } from '@/icons';
+import { Bell, CalendarClock, ChevronRight, ClipboardList, Gauge, History, Lightbulb, ShieldCheck, Zap, type LucideIcon } from '@/icons';
 import { useCallback, useRef } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { useApi } from '@/api/client';
 import type { Alert, Earnings, Home, Offer, Usage } from '@/api/types';
+import { BatteryCard, ForecastStrip } from '@/components/energy';
 import { Card, IconBox, Notice, Pill, ReplayBar, rupees, Screen, Section, Status, T } from '@/components/ui';
 import { isOpen, offerAmountPaise, offerIcon, offerStatus, offerTitleKey } from '@/offers';
 import { formatIst } from '@/replay';
@@ -79,6 +80,17 @@ export default function HomeScreen() {
         <>
           <Section><GridCard home={h} /></Section>
 
+          {h.scheduled_cut && h.grid === 'on' ? (
+            <Section>
+              <Notice icon={CalendarClock} tone="warning">
+                <T size={14} weight={700} color={colors.warningText}>
+                  {t('scheduledCutTitle')} · {formatIst(h.scheduled_cut.start, lang, false)} – {formatIst(h.scheduled_cut.end, lang, false)}
+                </T>
+                <T size={13}>{t('scheduledCutBody')}</T>
+              </Notice>
+            </Section>
+          ) : null}
+
           {h.tonight ? (
             <Section title={t('tonightTitle')}
               action={<Pill label={td(`stress_${h.tonight.stress}`, h.tonight.stress)}
@@ -93,11 +105,18 @@ export default function HomeScreen() {
                   </View>
                   <IconBox icon={Zap} tone={h.tonight.stress === 'high' ? 'danger' : 'warning'} size={40} />
                 </View>
-                <T size={13} color={colors.sub} style={{ borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.s, marginTop: space.xs }}>
-                  {td(`stressHint_${h.tonight.stress}`, '')}
-                </T>
+                <ForecastStrip hourly={h.tonight.hourly} at={at} />
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, borderTopWidth: 1, borderTopColor: colors.border,
+                               paddingTop: space.s, marginTop: space.xs }}>
+                  <T size={13} color={colors.sub} style={{ flex: 1 }}>{td(`stressHint_${h.tonight.stress}`, '')}</T>
+                  <Pill label={t(`confidence_${h.tonight.confidence}`)} tone="neutral" />
+                </View>
               </Card>
             </Section>
+          ) : null}
+
+          {h.battery ? (
+            <Section><BatteryCard battery={h.battery} title={`${t('communityBattery')} · ${t('yourPhaseBattery')} ${h.battery.phase}`} /></Section>
           ) : null}
 
           {current ? (

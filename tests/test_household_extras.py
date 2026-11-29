@@ -1,0 +1,102 @@
+"""Household API additions (C-3): scheduled-cut notice, forecast strip,
+battery charge, "why this amount", community, profile.
+
+Real FastAPI app under uvicorn in a background thread, a throwaway run in
+Postgres. Skips without a database (CI).
+"""
+
+import json
+import socket
+import threading
+import time
+
+import pytest
+import requests
+
+from tests.conftest import drop_run, make_run
+
+RUN = "zz_test_household_extras"
+H = "HH-004"                                   # phase Y
+NOTICE, CUT, BACK = "2026-04-27T08:30:00+00:00", "2026-04-27T14:10:00+00:00", "2026-04-27T15:40:00+00:00"
+
+
+@pytest.fixture(scope="module")
+def api(db):
+    import uvicorn
+
+    from cloud.api import app
+    make_run(db, RUN, "tests/test_household_extras.py")
+    with db.cursor() as cur:
+        cur.execute("INSERT INTO event (run_id, ts, kind, scope, source, payload) VALUES (%s,%s,'load_shedding_notice','all','test',%s)",
+                    (RUN, NOTICE, json.dumps({"reason": "test", "scheduled_start": CUT, "scheduled_end": BACK})))
+        # Battery Y: charging at 10:00 IST, discharging at 19:00 IST.
+        for ts, kw, soc in (("2026-04-27T04:30:00+00:00", -10.0, 0.6), ("2026-04-27T13:30:00+00:00", 12.0, 0.4)):
+            cur.execute("INSERT INTO dispatch (run_id, block_id, ts_end, setpoint_kw, actual_kw, soc_after, mode, rule_triggered) "
+                        "VALUES (%s,'BATT-Y',%s,%s,%s,%s,'normal','test')", (RUN, ts, kw, kw, soc))
+        cur.execute("""INSERT INTO ledger (run_id, household_id, date, entry_type, amount_paise, matched_kwh,
+                                           period_budget_paise, payout_scaling_factor, running_balance_paise)
+                       VALUES (%s,%s,'2026-04-27','absorption_payment',0,1.25,5000,0,0) RETURNING id""", (RUN, H))
+    db.commit()
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    threading.Thread(target=server.run, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+    for _ in range(100):
+        try:
+            requests.get(base + "/health", timeout=0.2)
+            break
+        except requests.ConnectionError:
+            time.sleep(0.05)
+    yield base + "/api/household"
+    server.should_exit = True
+    drop_run(db, RUN)
+
+
+def get(api, path, at=None, status=200):
+    params = {"run_id": RUN, **({"at": at} if at else {})}
+    r = requests.get(f"{api}{path}", params=params)
+    assert r.status_code == status, r.text
+    return r.json()
+
+
+def test_scheduled_cut_from_notice_until_the_cut_ends(api):
+    assert get(api, f"/{H}/home", "2026-04-27T08:00:00Z")["scheduled_cut"] is None          # not issued yet
+    cut = get(api, f"/{H}/home", "2026-04-27T09:00:00Z")["scheduled_cut"]
+    assert cut["start"].startswith("2026-04-27T14:10") and cut["end"].startswith("2026-04-27T15:40")
+    assert get(api, f"/{H}/home", "2026-04-27T15:00:00Z")["scheduled_cut"] is not None     # during the cut
+    assert get(api, f"/{H}/home", "2026-04-27T16:00:00Z")["scheduled_cut"] is None          # over
+
+
+def test_battery_follows_the_replay(api):
+    assert get(api, f"/{H}/home", "2026-04-27T04:00:00Z")["battery"] is None                # no dispatch yet
+    b = get(api, f"/{H}/home", "2026-04-27T05:00:00Z")["battery"]
+    assert b["phase"] == "Y" and b["soc_pct"] == 60 and b["state"] == "charging"
+    b = get(api, f"/{H}/home", "2026-04-27T14:00:00Z")["battery"]
+    assert b["soc_pct"] == 40 and b["state"] == "discharging" and b["kwh"] == 24.0
+
+
+def test_pool_scaling_and_why_this_amount(api, db):
+    assert get(api, f"/{H}/earnings", "2026-04-27T20:00:00Z")["pool"] is None               # not settled yet
+    e = get(api, f"/{H}/earnings")
+    assert e["pool"] == {"date": "2026-04-27", "scaling_factor": 0.0, "period_budget_paise": 5000,
+                         "matched_kwh": 1.25, "paid_paise": 0}
+    assert e["entries"] == []                                                               # zero amounts left out
+    with db.cursor() as cur:
+        cur.execute("SELECT id FROM ledger WHERE run_id = %s AND household_id = %s", (RUN, H))
+        entry_id = cur.fetchone()[0]
+    d = get(api, f"/{H}/earnings/{entry_id}")
+    assert d["basis"] == "solar_absorbed" and d["matched_kwh"] == 1.25 and d["scaling_factor"] == 0.0
+    get(api, f"/{H}/earnings/{entry_id}", "2026-04-27T20:00:00Z", status=404)               # not settled yet
+    get(api, f"/HH-007/earnings/{entry_id}", status=404)                                     # not theirs
+
+
+def test_community_and_profile(api):
+    c = get(api, f"/{H}/community", "2026-04-27T14:00:00Z")
+    assert [b["phase"] for b in c["batteries"]] == ["Y"] and c["paid_out_paise"] == 0
+    assert {r["kind"] for r in c["recent_events"]} == {"load_shedding_notice"}
+    assert all(set(p) == {"category", "priority_class"} for p in c["backup"]["shown"])     # no ids or names
+    p = requests.get(f"{api}/{H}/profile").json()
+    assert p["household_id"] == H and p["phase"] == "Y" and "sanctioned_load_kw" in p
+    assert requests.get(f"{api}/HH-NOPE/profile").status_code == 404

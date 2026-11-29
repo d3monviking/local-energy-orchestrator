@@ -26,7 +26,26 @@ export type Tonight = {
   peak_end: string;
   peak_kw: number;
   transformer_kva: number;
-  stress: 'low' | 'medium' | 'high';
+  stress: Stress;
+  confidence: 'high' | 'medium' | 'low';
+  /** Forecast strip: one entry per full IST hour, transformer total. */
+  hourly: { start: string; p10_kw: number; p50_kw: number; p90_kw: number; stress: Stress }[];
+};
+
+export type Stress = 'low' | 'medium' | 'high';
+
+export type ScheduledCut = { notified_at: string; start: string; end: string; reason: string | null };
+
+export type Battery = {
+  block_id: string;
+  phase: string;
+  as_of: string;
+  soc_pct: number;
+  kwh: number;
+  capacity_kwh: number;
+  usable_pct: number;
+  mode: string;
+  state: 'charging' | 'discharging' | 'idle';
 };
 
 export type Home = {
@@ -39,6 +58,8 @@ export type Home = {
   outage: Outage | null;
   backup: Backup | null;
   tonight: Tonight | null;
+  scheduled_cut: ScheduledCut | null;
+  battery: Battery | null;
   is_backup_premise: boolean;
   next_action: { kind: string; id: string | null; title: string } | null;
   tip: string;
@@ -92,6 +113,7 @@ export type Earnings = {
   by_type: Record<'dr_incentive' | 'absorption_payment' | 'discharge_rebate', number>;
   by_programme: Record<'sms_offer' | 'pump_shift' | 'ac_event', number>;
   entries: {
+    id: number;
     date: string;
     type: string;
     programme: string | null;
@@ -99,7 +121,55 @@ export type Earnings = {
     kwh: number | null;
     event_id: string | null;
   }[];
+  /** The latest settled day's pooled payments (solar absorbed, battery rebate), scaled to the budget. */
+  pool: { date: string; scaling_factor: number; period_budget_paise: number; matched_kwh: number; paid_paise: number } | null;
   backup_fees_paise?: number;
+};
+
+export type EarningDetail = {
+  id: number;
+  date: string;
+  type: string;
+  basis: 'verified_reduction' | 'ac_event' | 'pump_fee' | 'solar_absorbed' | 'battery_rebate' | 'backup_fee' | string;
+  amount_paise: number;
+  matched_kwh: number | null;
+  deficit_kwh: number | null;
+  rank: number | null;
+  ranked_of: number | null;
+  scaling_factor: number;
+  period_budget_paise: number;
+  event_id: string | null;
+  offer: { event_id: string; level_rs: number; window_start: string; window_end: string; verified_kwh: number | null } | null;
+  running_balance_paise: number;
+};
+
+export type Community = {
+  run_id: string;
+  at: string | null;
+  batteries: Battery[];
+  paid_out_paise: number;
+  households_paid: number;
+  backup: {
+    premises_registered: number;
+    premises_served: number;
+    premise_minutes: number;
+    kwh: number;
+    shown: { category: string; priority_class: number }[];
+  };
+  recent_events: { kind: string; ts: string }[];
+};
+
+export type Profile = {
+  household_id: string;
+  phase: string;
+  bus_id: string;
+  lang: Lang;
+  sanctioned_load_kw: number | null;
+  has_pv: boolean;
+  pv_kwp: number | null;
+  is_business: boolean;
+  enrolled_at: string | null;
+  backup: { category: string; priority_class: number; max_current_a: number } | null;
 };
 
 export type Usage = {

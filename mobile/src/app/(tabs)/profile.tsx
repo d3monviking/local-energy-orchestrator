@@ -1,10 +1,10 @@
 // Profile: this household, links to manage it, language and text size.
 import { router } from 'expo-router';
-import { Bell, ClipboardList, Gauge, History, Repeat, Type } from '@/icons';
+import { Bell, ClipboardList, Gauge, History, Plug, Repeat, ShieldCheck, Sun, Type } from '@/icons';
 import { View } from 'react-native';
 
 import { useApi } from '@/api/client';
-import type { Consent } from '@/api/types';
+import type { Consent, Profile } from '@/api/types';
 import { Button, Card, IconBox, ListGroup, ListRow, PageHeader, Screen, Section, Segmented, T, Toggle } from '@/components/ui';
 import { RUN_LABELS } from '@/replay';
 import { ROLE_ICON } from '@/roles';
@@ -14,11 +14,13 @@ import { colors, radius, space } from '@/theme';
 export default function ProfileScreen() {
   const { household, t, td, lang, runId, largeText, update } = useApp();
   const consent = useApi<Consent[]>(household ? `/api/household/${household.household_id}/consent` : null, { scoped: false });
+  const profile = useApi<Profile>(household ? `/api/household/${household.household_id}/profile` : null, { scoped: false });
+  const p = profile.data;
   const granted = consent.data?.filter((c) => c.granted).length;
   const RoleIcon = household ? ROLE_ICON[household.role] : null;
 
   return (
-    <Screen safeTop onRefresh={consent.refresh} refreshing={consent.loading}>
+    <Screen safeTop onRefresh={() => { consent.refresh(); profile.refresh(); }} refreshing={consent.loading}>
       <PageHeader title={t('tabProfile')} />
 
       {household && RoleIcon ? (
@@ -33,6 +35,30 @@ export default function ProfileScreen() {
               <T size={12} color={colors.sub} lines={2}>{household.description}</T>
             </View>
           </Card>
+        </Section>
+      ) : null}
+
+      {p ? (
+        <Section title={t('connection')}>
+          <ListGroup>
+            <ListRow first icon={Plug} title={t('sanctionedLoad')}
+              trailing={<T size={14} weight={700} mono>{p.sanctioned_load_kw ?? '–'} kW</T>} />
+            <ListRow icon={Sun} title={t('rooftopSolar')}
+              trailing={<T size={14} weight={700} mono>{p.has_pv && p.pv_kwp ? `${p.pv_kwp} kWp` : t('noSolar')}</T>} />
+            <ListRow icon={ClipboardList} title={t('connectionType')}
+              trailing={<T size={14} weight={700}>{p.is_business ? t('business') : t('homeConn')}</T>} />
+          </ListGroup>
+        </Section>
+      ) : null}
+
+      {p?.backup ? (
+        <Section title={t('backupRegistration')}>
+          <ListGroup>
+            <ListRow first icon={ShieldCheck} title={t('category')}
+              trailing={<T size={14} weight={700}>{td(`category_${p.backup.category}`, p.backup.category)}</T>} />
+            <ListRow icon={History} title={t('priority')} trailing={<T size={14} weight={700} mono>{p.backup.priority_class}</T>} />
+            <ListRow icon={Gauge} title={t('maxCurrent')} trailing={<T size={14} weight={700} mono>{p.backup.max_current_a} A</T>} />
+          </ListGroup>
         </Section>
       ) : null}
 

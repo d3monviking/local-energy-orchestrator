@@ -1,24 +1,17 @@
 // Wallet: what LEO has paid this household, once settled.
 import { router } from 'expo-router';
-import { BatteryCharging, Droplets, Fan, Info, ShieldCheck, Sun, Zap, type LucideIcon } from '@/icons';
+import { Info, Scale, ShieldCheck, type LucideIcon } from '@/icons';
 import { View } from 'react-native';
 
 import { useApi } from '@/api/client';
 import type { Earnings } from '@/api/types';
 import { Card, IconBox, ListGroup, Notice, PageHeader, ReplayBar, rupees, Screen, Section, Status, T, type Tone } from '@/components/ui';
+import { entryIcon } from '@/earnings';
+import { fill } from '@/i18n';
 import { formatDay } from '@/replay';
 import { useApp } from '@/state';
 import { colors, radius, space, tint } from '@/theme';
 
-type Entry = Earnings['entries'][number];
-
-function entryIcon(e: Entry): { icon: LucideIcon; tone: Tone } {
-  if (e.type === 'absorption_payment') return { icon: Sun, tone: 'solar' };
-  if (e.type === 'discharge_rebate') return { icon: BatteryCharging, tone: 'success' };
-  if (e.programme === 'pump_shift') return { icon: Droplets, tone: 'solar' };
-  if (e.programme === 'ac_event') return { icon: Fan, tone: 'primary' };
-  return { icon: Zap, tone: 'primary' };
-}
 
 export default function WalletScreen() {
   const { household, t, td, lang } = useApp();
@@ -50,6 +43,15 @@ export default function WalletScreen() {
             <Notice icon={Info}><T size={13} color={colors.onSecondary}>{t('walletInfo')}</T></Notice>
           </Section>
 
+          {e.pool && e.pool.scaling_factor < 1 ? (
+            <Section>
+              <Notice icon={Scale} tone="warning">
+                <T size={13}>{fill(t('poolScaled'), { date: formatDay(e.pool.date, lang), pct: Math.round(e.pool.scaling_factor * 100),
+                                                       kwh: e.pool.matched_kwh.toFixed(2) })}</T>
+              </Notice>
+            </Section>
+          ) : null}
+
           {e.backup_fees_paise !== undefined ? (
             <Section>
               <Card style={{ flexDirection: 'row', gap: space.m, alignItems: 'center' }}>
@@ -71,11 +73,9 @@ export default function WalletScreen() {
                 {e.entries.map((x, i) => {
                   const { icon, tone } = entryIcon(x);
                   const label = x.type === 'dr_incentive' && x.programme ? td(`prog_${x.programme}`, x.programme) : td(`type_${x.type}`, x.type);
-                  const onPress = x.event_id && x.type === 'dr_incentive' && x.programme === 'sms_offer'
-                    ? () => router.push({ pathname: '/offer/[id]', params: { id: x.event_id as string } })
-                    : undefined;
+                  const onPress = () => router.push({ pathname: '/earning/[id]', params: { id: String(x.id) } });
                   return (
-                    <Row key={`${x.date}-${x.type}-${x.event_id ?? i}`} first={i === 0} icon={icon} tone={tone} label={label}
+                    <Row key={x.id} first={i === 0} icon={icon} tone={tone} label={label}
                       sub={`${formatDay(x.date, lang)}${x.kwh ? ` · ${x.kwh.toFixed(2)} kWh` : ''}`}
                       amount={x.amount_paise} onPress={onPress} />
                   );

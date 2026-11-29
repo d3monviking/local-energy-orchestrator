@@ -35,6 +35,7 @@ function RootStack() {
       <Stack.Screen name="consents" options={{ title: t('consentTitle') }} />
       <Stack.Screen name="enrol" options={{ title: t('joinProgramme') }} />
       <Stack.Screen name="offer/[id]" options={{ title: t('offerTitle') }} />
+      <Stack.Screen name="earning/[id]" options={{ title: t('entryTitle') }} />
     </Stack>
   );
 }
