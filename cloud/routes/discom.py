@@ -234,22 +234,24 @@ async def reliability(run_id: str) -> dict:
         bstart = next((e for e in inside if e["kind"] == "backup_start"), None)
         pay = _j(loss["payload"])
         premises = _j(bstart["payload"]).get("premises", []) if bstart else []
+        dur = round((back["ts"] - loss["ts"]).total_seconds() / 60) if back else None
+        mins = lambda hid: min(served_min.get(hid, 0), dur) if dur is not None else served_min.get(hid, 0)  # noqa: E731
         outages.append({
             "start": loss["ts"].isoformat(), "end": back["ts"].isoformat() if back else None,
-            "duration_min": round((back["ts"] - loss["ts"]).total_seconds() / 60) if back else None,
+            "duration_min": dur,
             "cause": pay.get("cause"), "planned": pay.get("cause") == "load_shedding", "scope": loss["scope"],
             "detected_by": pay.get("detected_by", []),
             "premises_on_backup": len(premises),
             "critical_premises_on_backup": [{"household_id": p["household_id"], "class": crit[p["household_id"]],
-                                             "minutes_served": served_min.get(p["household_id"], 0)}
+                                             "minutes_served": mins(p["household_id"])}
                                             for p in premises if p["household_id"] in crit],
-            "critical_premise_minutes_served": sum(served_min.get(p["household_id"], 0) for p in premises if p["household_id"] in crit),
+            "critical_premise_minutes_served": sum(mins(p["household_id"]) for p in premises if p["household_id"] in crit),
             "restoration": [{"ts": e["ts"].isoformat(), "batch": _j(e["payload"]).get("batch"),
                              "n_premises": len(_j(e["payload"]).get("household_ids", []))}
                             for e in inside if e["kind"] == "restore"],
         })
     return {"run_id": run_id, "n_outages": len(outages),
-            "customer_minutes_note": "premise-minutes are backup-metered intervals (15 min each) with energy delivered",
+            "customer_minutes_note": "premise-minutes are backup-metered 15-minute intervals with energy delivered, capped at the outage length",
             "notices": [{"ts": e["ts"].isoformat(), **_j(e["payload"])} for e in ev if e["kind"] == "load_shedding_notice"],
             "outages": outages}
 

@@ -39,7 +39,7 @@ export default function Reliability() {
             <Tile label="Homes on backup" value={String(o.premises_on_backup)} />
             <Tile label="Critical premise-minutes served" value={String(o.critical_premise_minutes_served)} tone={o.critical_premise_minutes_served > 0 ? "ok" : undefined}
               sub={`${o.critical_premises_on_backup.length} critical premise${o.critical_premises_on_backup.length === 1 ? "" : "s"}`} />
-            <Tile label="Detected by" value={o.detected_by.length ? o.detected_by.join(", ") : "-"} />
+            <Tile label="Detected by" value={`${o.detected_by.length} sensors`} sub={o.detected_by.join(", ") || undefined} />
           </div>
           {o.critical_premises_on_backup.length > 0 && (
             <table className="mb-3 w-full text-left text-sm">

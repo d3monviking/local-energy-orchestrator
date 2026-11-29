@@ -69,7 +69,7 @@ export default function Overview() {
         </>
       )}
 
-      <Section title="Tomorrow" note="What the day-ahead forecast expects for this day.">
+      <Section title="Day-ahead forecast" note="What the forecast, issued the evening before, expected for this day.">
         <LoadState error={tm.error} loading={false} onRetry={tm.reload} />
         {tm.data && tm.data.events.length === 0 && <p className="text-sm text-[var(--leo-text-dim)]">No stress events forecast.</p>}
         <ul className="flex flex-col gap-2">

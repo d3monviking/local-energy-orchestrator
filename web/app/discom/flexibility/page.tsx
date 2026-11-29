@@ -66,7 +66,7 @@ export default function Flexibility() {
             <Section title="Automated demand response">
               <ul className="text-sm">{data.automated.map((a, i) => (
                 <li key={i} className="border-t border-[var(--leo-border)] py-1">
-                  {ist(a.ts)} IST, {a.kind === "dr_auto_ac" ? `AC event: ${a.ac_homes?.length ?? 0} homes, ${a.ac_kw ?? 0} kW each` : `pump shift: ${a.pump_homes?.length ?? 0} homes, ${a.pump_kwh ?? 0} kWh each`}
+                  {ist(a.ts)} IST, {a.kind === "dr_auto_ac" ? `AC event: ${a.ac_homes?.length ?? 0} homes, ${(a.ac_kw ?? 0).toFixed(1)} kW cut in total` : `pump shift: ${a.pump_homes?.length ?? 0} homes, ${(a.pump_kwh ?? 0).toFixed(1)} kWh moved in total`}
                 </li>))}</ul>
             </Section>
           )}

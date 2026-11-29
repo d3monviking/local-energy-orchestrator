@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt -r cloud/requirements.txt
 
 COPY contracts/ contracts/
 COPY gateway/ gateway/
+COPY eval/__init__.py eval/thermal.py eval/
 COPY cloud/ cloud/
 
 ENV PYTHONPATH=/app
