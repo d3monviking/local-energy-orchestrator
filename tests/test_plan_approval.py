@@ -43,7 +43,8 @@ def api():
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    threading.Thread(target=server.run, daemon=True).start()
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
     base = f"http://127.0.0.1:{port}"
     for _ in range(100):
         try:
@@ -53,6 +54,7 @@ def api():
             time.sleep(0.05)
     yield base
     server.should_exit = True
+    thread.join(5)          # the app's pool is global: let it close before the next test's app opens one
 
 
 def _plans():

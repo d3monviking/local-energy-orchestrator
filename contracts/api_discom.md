@@ -22,19 +22,19 @@ Clients poll `state` every 1–2 s and compute the current time locally between 
 
 ---
 
-## DISCOM endpoints (task A3)
+## DISCOM endpoints (task A3, built)
 
-All take `run_id`; time-series take `at` like the household API, so the dashboard follows the replay clock.
+Served by `cloud/routes/discom.py`. Consumed by the DISCOM dashboard; read-only except `advance`. `at` is ISO 8601 **with a timezone** (422 otherwise); an unknown run is 404.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/discom/{run_id}/transformer` | loading % per interval (LEO vs the run's baseline), hours above rating, hot-spot ageing (IEEE C57.91), peak kW |
-| `GET /api/discom/{run_id}/tomorrow` | the day-ahead forecast's predicted events (phase, kind, when, severity, reason) |
-| `GET /api/discom/{run_id}/reliability` | outages: start, end, cause, scope, detected_by, critical premises served (premise-minutes), restoration batches |
-| `GET /api/discom/{run_id}/flexibility` | **DFPO report**: per DR event, verified kW at the peak instant, baseline method, holdout comparison, automated vs SMS split. `?format=csv` for the verification agency. |
-| `GET /api/recommendations/{run_id}` | (existing) action queue |
-| `POST /api/recommendations/{run_id}/{rec_id}/advance` | (existing) open → acknowledged → dispatched → resolved; also fires the webhook (A5) |
-| `GET /api/recommendations/{run_id}.json` | machine-readable export for the DISCOM's own systems |
-| `GET /api/impact` | (existing) year-sweep reliability and economics |
+| `GET /api/discom/{run_id}/transformer?at=&baseline_run=&ambient_c=` | `{run_id, baseline_run, transformer_kva, ambient_c, as_of, run{peak_loading_pct, hours_above_rating, hot_spot_max_c, ageing_equivalent_hours}, baseline{same}, avoided{hours_above_rating, peak_loading_pct, ageing_equivalent_hours}, intervals[{ts_end, loading_pct, by_phase{R,Y,B}, baseline_loading_pct}]}`. `baseline_run` defaults to the no-LEO twin (same `sim_start`); `ambient_c` to the forecast's mean temperature, else 30. Loading is the worst phase; hours above rating use it; hot-spot and ageing use the three-phase mean (IEEE C57.91 cl. 7, `eval/thermal.py`, the same model as the sweep). Only intervals up to `at` are returned. |
+| `GET /api/discom/{run_id}/tomorrow` | `{run_id, transformer_kva, worst_severity, events[]}`: the day-ahead forecast's predicted events with reasons (same rows as the operator console's predicted events). |
+| `GET /api/discom/{run_id}/reliability` | `{run_id, n_outages, notices[], outages[{start, end, duration_min, cause, planned, scope, detected_by[], premises_on_backup, critical_premises_on_backup[{household_id, class, minutes_served}], critical_premise_minutes_served, restoration[{ts, batch, n_premises}]}]}`. Minutes served are backup-metered 15-minute intervals with energy delivered. |
+| `GET /api/discom/{run_id}/flexibility?format=json\|csv` | **DFPO report.** `{run_id, baseline_method, events[{event_id, phase, window_start, window_end, target_kw, value_rs_per_kwh, n_offered, n_holdout, n_accepted, sms_verified_kwh, sms_verified_kw, holdout_comparison, transformer_peak{ts_end, baseline_kw, with_leo_kw, verified_reduction_kw}}], automated[], battery_discharged_kwh}`. `transformer_peak` is the busbar kW against the no-LEO twin at the baseline's peak interval inside the window. `holdout_comparison` is indicative only (a few homes, one window). CSV is one row per event. |
+| `GET /api/recommendations/{run_id}` | action queue (existing) |
+| `POST /api/recommendations/{run_id}/{rec_id}/advance` | open → acknowledged → dispatched → resolved (existing; A5 adds the webhook) |
+| `GET /api/recommendations/{run_id}/export` | the queue as `contracts/schemas/recommendation.schema.json` objects, for the DISCOM's own systems (replaces the `.json` suffix idea) |
+| `GET /api/impact` | year-sweep reliability and economics (existing) |
 
-Exact JSON shapes are fixed when A3 is built, in this file. The DISCOM dashboard is their only consumer.
+Tests: `tests/test_discom_api.py`.
