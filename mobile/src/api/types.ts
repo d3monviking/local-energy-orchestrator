@@ -20,7 +20,11 @@ export type DemoHousehold = {
 };
 
 export type Outage = { since: string; expected_end: string | null; cause: string | null; planned: boolean };
-export type Backup = { since: string; limit_a: number; limit_kw: number; drawn_kwh: number };
+export type Backup = {
+  since: string; limit_a: number; limit_kw: number; drawn_kwh: number;
+  /** Latest 15-minute reading; null until the first is in. */
+  current_a: number | null; current_as_of: string | null;
+};
 export type Tonight = {
   peak_start: string;
   peak_end: string;

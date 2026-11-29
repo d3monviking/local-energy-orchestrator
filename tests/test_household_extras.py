@@ -100,3 +100,17 @@ def test_community_and_profile(api):
     p = requests.get(f"{api}/{H}/profile").json()
     assert p["household_id"] == H and p["phase"] == "Y" and "sanctioned_load_kw" in p
     assert requests.get(f"{api}/HH-NOPE/profile").status_code == 404
+
+
+def test_backup_shows_the_latest_current(api, db):
+    hh = "HH-056"                               # a registered backup premise (phase R)
+    with db.cursor() as cur:
+        cur.execute("INSERT INTO event (run_id, ts, kind, scope, source, payload) VALUES (%s,%s,'backup_start','all','test',%s)",
+                    (RUN, CUT, json.dumps({"premises": [{"household_id": hh, "allocated_kw": 4.0, "phase": "R"}]})))
+        cur.execute("INSERT INTO premise_meter (run_id, household_id, ts_end, backup_kwh, current_a) VALUES (%s,%s,%s,0.2,9.8)",
+                    (RUN, hh, "2026-04-27T14:15:00+00:00"))
+    db.commit()
+    b = get(api, f"/{hh}/home", "2026-04-27T14:12:00Z")["backup"]
+    assert b["limit_kw"] == 4.0 and b["current_a"] is None                                  # no reading yet
+    b = get(api, f"/{hh}/home", "2026-04-27T14:20:00Z")["backup"]
+    assert b["current_a"] == 9.8 and b["current_as_of"].startswith("2026-04-27T14:15")

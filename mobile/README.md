@@ -25,18 +25,23 @@ For a deployed API, set `EXPO_PUBLIC_API_URL` before `npx expo start`.
 
 ## Using the demo
 
+- **First launch** shows three intro slides (forecast, earn, backup); Skip goes straight on.
 - **Pick a household:** a power-saving participant, a solar home, a pump home, an AC home, or a critical premise (kept on backup in an outage).
 - **Choose a recorded day and a moment** with the green replay bar on each screen, for example "Scheduled power cut" at "Evening, 7:50 pm". Every screen then shows what that home knew at that moment.
 - **Act on offers:** open an offer to answer YES or NO (before its window starts), or opt out of an automatic AC or pump event (until it ends). Replies are saved against the recorded day, at the replay moment.
-- **Profile:** language (English / ಕನ್ನಡ), large text, data and consent toggles, joining a programme, switching household.
+- **Community** (tab): the three battery blocks, what LEO has paid out, critical premises kept on backup (by category), recent events.
+- **Backup** (critical premises, from Home or Profile): standby or live, the limit in amps and what is drawn, the registration.
+- **Profile** (the round button top left on Home): connection details, language (English / ಕನ್ನಡ), large text, data and consent, joining a programme, Help, switching household.
 
 ## Layout
 
 ```
 src/app/            screens (Expo Router)
-  (tabs)/           Home, Offers, Usage, Wallet, Profile
+  (tabs)/           Home, Offers, Usage, Wallet, Community
   offer/[id].tsx    one offer or automated event, with reply / opt-out
-  alerts, consents, enrol, settings (replay + server), picker (welcome)
+  earning/[id].tsx  one statement entry, "why this amount"
+  profile, backup, help, alerts, consents, enrol, settings (replay + server)
+  onboarding, picker (first launch, then the demo household)
 src/api/            types.ts (from the C-3 contract), client.ts (reads with offline cache, actions)
 src/components/ui.tsx  design building blocks (cards, pills, buttons, segmented control, replay bar)
 src/theme.ts        design colours, fonts (Plus Jakarta Sans, JetBrains Mono), spacing

@@ -1,5 +1,5 @@
 import { Redirect, Tabs } from 'expo-router';
-import { ChartColumn, CircleUser, Gift, House, Wallet, type LucideIcon } from '@/icons';
+import { ChartColumn, Gift, House, Users, Wallet, type LucideIcon } from '@/icons';
 import type { ColorValue } from 'react-native';
 import { View } from 'react-native';
 
@@ -20,8 +20,9 @@ function icon(Icon: LucideIcon) {
 }
 
 export default function TabLayout() {
-  const { ready, household, t, fs, lang } = useApp();
+  const { ready, household, onboarded, t, fs, lang } = useApp();
   if (!ready) return null;
+  if (!onboarded) return <Redirect href="/onboarding" />;
   if (!household) return <Redirect href="/picker" />;
   return (
     <Tabs
@@ -37,7 +38,7 @@ export default function TabLayout() {
       <Tabs.Screen name="offers" options={{ title: t('tabOffers'), tabBarIcon: icon(Gift) }} />
       <Tabs.Screen name="usage" options={{ title: t('tabUsage'), tabBarIcon: icon(ChartColumn) }} />
       <Tabs.Screen name="wallet" options={{ title: t('tabWallet'), tabBarIcon: icon(Wallet) }} />
-      <Tabs.Screen name="profile" options={{ title: t('tabProfile'), tabBarIcon: icon(CircleUser) }} />
+      <Tabs.Screen name="community" options={{ title: t('tabCommunity'), tabBarIcon: icon(Users) }} />
     </Tabs>
   );
 }

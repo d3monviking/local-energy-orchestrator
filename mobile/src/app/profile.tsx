@@ -1,11 +1,11 @@
 // Profile: this household, links to manage it, language and text size.
 import { router } from 'expo-router';
-import { Bell, ClipboardList, Gauge, History, Plug, Repeat, ShieldCheck, Sun, Type } from '@/icons';
+import { Bell, CircleHelp, ClipboardList, Gauge, History, Plug, Repeat, ShieldCheck, Sun, Type } from '@/icons';
 import { View } from 'react-native';
 
 import { useApi } from '@/api/client';
 import type { Consent, Profile } from '@/api/types';
-import { Button, Card, IconBox, ListGroup, ListRow, PageHeader, Screen, Section, Segmented, T, Toggle } from '@/components/ui';
+import { Button, Card, IconBox, ListGroup, ListRow, Screen, Section, Segmented, T, Toggle } from '@/components/ui';
 import { RUN_LABELS } from '@/replay';
 import { ROLE_ICON } from '@/roles';
 import { useApp } from '@/state';
@@ -20,9 +20,7 @@ export default function ProfileScreen() {
   const RoleIcon = household ? ROLE_ICON[household.role] : null;
 
   return (
-    <Screen safeTop onRefresh={() => { consent.refresh(); profile.refresh(); }} refreshing={consent.loading}>
-      <PageHeader title={t('tabProfile')} />
-
+    <Screen onRefresh={() => { consent.refresh(); profile.refresh(); }} refreshing={consent.loading}>
       {household && RoleIcon ? (
         <Section>
           <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.l }}>
@@ -69,6 +67,10 @@ export default function ProfileScreen() {
             description={granted !== undefined ? `${granted} / ${consent.data?.length ?? 4} ${t('on')}` : undefined}
             onPress={() => router.push('/consents')} />
           <ListRow icon={ClipboardList} title={t('joinProgramme')} description={t('joinDesc')} onPress={() => router.push('/enrol')} />
+          {p?.backup ? (
+            <ListRow icon={ShieldCheck} title={t('backupTitle')} description={t('backupRowDesc')} onPress={() => router.push('/backup')} />
+          ) : null}
+          <ListRow icon={CircleHelp} title={t('helpTitle')} description={t('helpRowDesc')} onPress={() => router.push('/help')} />
           <ListRow icon={History} title={t('replaySettings')} description={RUN_LABELS[runId]?.[lang] ?? runId} onPress={() => router.push('/settings')} />
         </ListGroup>
       </Section>

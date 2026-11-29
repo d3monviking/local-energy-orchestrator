@@ -289,9 +289,14 @@ async def _backup_state(conn, c: _Ctx) -> dict | None:
     drawn = await conn.fetchval("SELECT coalesce(sum(backup_kwh), 0)::float8 FROM premise_meter "
                                 "WHERE run_id = $1 AND household_id = $2 AND ts_end <= $3",
                                 c.run["run_id"], c.id, c.cutoff)
+    now = await conn.fetchrow("SELECT ts_end, current_a FROM premise_meter WHERE run_id = $1 AND household_id = $2 "
+                              "AND ts_end > $3 AND ts_end <= $4 ORDER BY ts_end DESC LIMIT 1",
+                              c.run["run_id"], c.id, start["ts"], c.cutoff)
     kw = float(mine.get("allocated_kw", 0.0))
     return {"since": _iso(start["ts"]), "limit_kw": round(kw, 2), "limit_a": round(kw * 1000 / float(v), 1),
-            "drawn_kwh": round(float(drawn), 3)}
+            "drawn_kwh": round(float(drawn), 3),
+            # the latest 15-minute reading, null until the first one is in
+            "current_a": round(float(now["current_a"]), 1) if now else None, "current_as_of": _iso(now["ts_end"]) if now else None}
 
 
 async def _outage_state(conn, c: _Ctx) -> dict | None:
