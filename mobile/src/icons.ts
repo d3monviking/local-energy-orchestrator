@@ -24,6 +24,7 @@ export { default as MessageSquare } from 'lucide-react-native/icons/message-squa
 export { default as Plug } from 'lucide-react-native/icons/plug';
 export { default as PlugZap } from 'lucide-react-native/icons/plug-zap';
 export { default as Repeat } from 'lucide-react-native/icons/repeat';
+export { default as Scale } from 'lucide-react-native/icons/scale';
 export { default as ShieldCheck } from 'lucide-react-native/icons/shield-check';
 export { default as Sun } from 'lucide-react-native/icons/sun';
 export { default as TriangleAlert } from 'lucide-react-native/icons/triangle-alert';

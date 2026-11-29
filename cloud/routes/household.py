@@ -84,7 +84,8 @@ async def dr_eligibility_check(
 @router.get("/api/community/{run_id}")
 async def community_stats(run_id: str) -> dict:
     """The citizen app's community page (§8.4): battery status, outage
-    minutes avoided, total payouts to the neighbourhood."""
+    minutes avoided, total payouts to the neighbourhood. Deprecated by
+    /api/household/{id}/community (C-3), which follows the replay moment."""
     async with db.pool().acquire() as conn:
         total_payout_paise = await conn.fetchval("SELECT coalesce(sum(amount_paise),0) FROM ledger WHERE run_id = $1", run_id)
         n_paid = await conn.fetchval("SELECT count(DISTINCT household_id) FROM ledger WHERE run_id = $1", run_id)
@@ -92,11 +93,12 @@ async def community_stats(run_id: str) -> dict:
             "SELECT block_id, avg(soc_after) AS avg_soc, max(soc_after) AS max_soc FROM dispatch WHERE run_id = $1 GROUP BY block_id",
             run_id,
         )
+        # The asked-for run's own outage (it used to read the 'outage' run whatever was asked).
         outage_minutes = await conn.fetchval(
             """SELECT extract(epoch FROM (max(ts) - min(ts))) / 60.0 FROM event
-               WHERE run_id = 'outage' AND kind IN ('grid_loss','grid_return')"""
+               WHERE run_id = $1 AND kind IN ('grid_loss','grid_return')""", run_id
         )
-        n_backup_served = await conn.fetchval("SELECT count(DISTINCT household_id) FROM premise_meter WHERE run_id = 'outage'")
+        n_backup_served = await conn.fetchval("SELECT count(DISTINCT household_id) FROM premise_meter WHERE run_id = $1", run_id)
     return {
         "run_id": run_id,
         "total_payout_paise": total_payout_paise,
@@ -188,6 +190,7 @@ CONSENT_PURPOSES = ("meter_data_access", "dr_offers", "critical_premise_disclosu
 PROGRAMMES = ("pump_smart_plug", "ac_ir_blaster", "sms_offers")
 AUTO_EVENTS = {"AUTO-AC": "dr_auto_ac", "AUTO-PUMP": "dr_auto_shift"}   # ledger linked_event_id -> event kind
 EARNING_TYPES = ("dr_incentive", "absorption_payment", "discharge_rebate")
+POOL_TYPES = ("absorption_payment", "discharge_rebate")      # paid from the period budget, scaled to fit
 AC_NOTICE = timedelta(hours=3)            # same as cloud/alerts.py
 AC_DEFAULT = timedelta(hours=2)
 PUMP_BLOCK = timedelta(hours=1)           # sim/loop.automated_dr runs a shifted pump for four 15-min slots
@@ -311,7 +314,8 @@ async def _tonight(conn, c: _Ctx) -> dict | None:
                               "ORDER BY run_id = $3 DESC, run_id = 'normal' DESC LIMIT 1", start, end, run_id)
     if src is None:
         return None
-    rows = await conn.fetch("SELECT ts_end, sum(p50_kw) AS kw, max(run_time) AS issued FROM forecast "
+    rows = await conn.fetch("SELECT ts_end, sum(p50_kw) AS kw, sum(p10_kw) AS p10, sum(p90_kw) AS p90, "
+                            "max(run_time) AS issued FROM forecast "
                             "WHERE run_id = $1 AND ts_end > $2 AND ts_end <= $3 GROUP BY ts_end ORDER BY ts_end",
                             src, start, end)
     if not rows or rows[0]["issued"] > c.cutoff:
@@ -328,9 +332,35 @@ async def _tonight(conn, c: _Ctx) -> dict | None:
     peak_end = window[-1]["ts_end"]
     if c.at is not None and c.at >= peak_end:
         return None   # tonight's peak is over
+    # How sure the forecast is at the peak: the p10-p90 band relative to p50.
+    spread = sum((float(r["p90"]) - float(r["p10"])) / max(float(r["kw"]), 1e-6) for r in window) / len(window)
     return {"peak_start": _iso(window[0]["ts_end"] - timedelta(minutes=15)), "peak_end": _iso(peak_end),
             "peak_kw": round(peak_kw, 1), "transformer_kva": float(kva),
-            "stress": "high" if ratio >= 0.9 else "medium" if ratio >= 0.7 else "low"}
+            "stress": _stress(ratio),
+            "confidence": "high" if spread < 0.3 else "medium" if spread < 0.6 else "low",
+            "hourly": _hourly(rows, float(kva))}
+
+
+def _stress(ratio: float) -> str:
+    return "high" if ratio >= 0.9 else "medium" if ratio >= 0.7 else "low"
+
+
+def _hourly(rows, kva: float) -> list[dict]:
+    """The day-ahead forecast per full IST clock hour (the four 15-minute
+    slots averaged), transformer total, for the forecast strip."""
+    hours: dict[datetime, list] = {}
+    for r in rows:
+        start = (r["ts_end"] - timedelta(minutes=15)).astimezone(IST).replace(minute=0, second=0, microsecond=0)
+        hours.setdefault(start, []).append(r)
+    out = []
+    for start, rs in sorted(hours.items()):
+        if len(rs) < 4:
+            continue          # the run's day starts and ends at half past (05:30 IST)
+        p50 = sum(float(r["kw"]) for r in rs) / len(rs)
+        out.append({"start": _iso(start.astimezone(timezone.utc)), "p10_kw": round(sum(float(r["p10"]) for r in rs) / len(rs), 1),
+                    "p50_kw": round(p50, 1), "p90_kw": round(sum(float(r["p90"]) for r in rs) / len(rs), 1),
+                    "stress": _stress(p50 / kva)})
+    return out
 
 
 async def _sms_offers(conn, c: _Ctx) -> list[dict]:
@@ -404,6 +434,41 @@ async def _auto_events(conn, c: _Ctx) -> list[dict]:
     return out
 
 
+async def _scheduled_cut(conn, c: _Ctx) -> dict | None:
+    """A DISCOM load-shedding notice, from when it was issued until the cut ends."""
+    notices = await _events(conn, c, "load_shedding_notice")
+    if not notices:
+        return None
+    n = notices[-1]
+    p = n["payload"]
+    start, end = _parse_ts(p.get("scheduled_start")), _parse_ts(p.get("scheduled_end"))
+    if start is None or end is None or c.cutoff >= end:
+        return None
+    return {"notified_at": _iso(n["ts"]), "start": _iso(start), "end": _iso(end), "reason": p.get("reason")}
+
+
+async def _batteries(conn, c: _Ctx) -> list[dict]:
+    """Each community battery block's charge at the replay moment (the last
+    dispatch step by then). Empty for runs without LEO."""
+    rows = await conn.fetch(
+        """SELECT DISTINCT ON (d.block_id) d.block_id, b.phase::text AS phase, d.ts_end, d.soc_after,
+                  d.mode::text AS mode, d.actual_kw, b.capacity_kwh, b.soc_min, b.soc_max
+           FROM dispatch d JOIN battery_block b ON b.id = d.block_id
+           WHERE d.run_id = $1 AND d.ts_end <= $2
+           ORDER BY d.block_id, d.ts_end DESC""", c.run["run_id"], c.cutoff)
+    out = []
+    for r in rows:
+        soc = float(r["soc_after"])
+        out.append({"block_id": r["block_id"], "phase": r["phase"], "as_of": _iso(r["ts_end"]),
+                    "soc_pct": round(soc * 100), "kwh": round(soc * float(r["capacity_kwh"]), 1),
+                    "capacity_kwh": float(r["capacity_kwh"]),
+                    # the usable share left above the floor the controller keeps
+                    "usable_pct": round(100 * max(0.0, soc - float(r["soc_min"])) / (float(r["soc_max"]) - float(r["soc_min"]))),
+                    "mode": r["mode"],
+                    "state": "charging" if (r["actual_kw"] or 0) < -0.05 else "discharging" if (r["actual_kw"] or 0) > 0.05 else "idle"})
+    return sorted(out, key=lambda b: b["phase"])
+
+
 @router.get("/api/household/{household_id}/home")
 async def household_home(household_id: str, run_id: str, at: datetime | None = None,
                          accept_language: str | None = Header(None)) -> dict:
@@ -416,6 +481,8 @@ async def household_home(household_id: str, run_id: str, at: datetime | None = N
         offers = await _sms_offers(conn, c)
         autos = await _auto_events(conn, c)
         is_backup_premise = bool(await conn.fetchval("SELECT 1 FROM premise_backup WHERE household_id = $1", c.id))
+        scheduled_cut = await _scheduled_cut(conn, c)
+        battery = next((b for b in await _batteries(conn, c) if b["phase"] == c.hh["phase"]), None)
     grid = "backup" if backup else "outage" if outage else "on"
     next_action = None
     if backup:
@@ -428,6 +495,7 @@ async def household_home(household_id: str, run_id: str, at: datetime | None = N
     tip_key = "backup" if backup else "outage" if outage else "peak" if tonight and tonight["stress"] != "low" else "default"
     return {"household_id": c.id, "phase": c.hh["phase"], "lang": c.hh["lang"], "run_id": run_id, "at": _iso(at),
             "grid": grid, "outage": outage, "backup": backup, "tonight": tonight,
+            "scheduled_cut": scheduled_cut, "battery": battery,
             "is_backup_premise": is_backup_premise,
             "next_action": next_action, "tip": TIPS[tip_key][lang]}
 
@@ -555,7 +623,8 @@ async def household_override(household_id: str, event_id: str, run_id: str, at: 
 async def household_earnings(household_id: str, run_id: str, at: datetime | None = None) -> dict:
     async with db.pool().acquire() as conn:
         c = await _ctx(conn, household_id, run_id, at)
-        rows = await conn.fetch("SELECT date, entry_type::text AS type, amount_paise, matched_kwh, linked_event_id "
+        rows = await conn.fetch("SELECT id, date, entry_type::text AS type, amount_paise, matched_kwh, linked_event_id, "
+                                "payout_scaling_factor, period_budget_paise "
                                 "FROM ledger WHERE run_id = $1 AND household_id = $2 ORDER BY date, id", run_id, household_id)
         overridden = {r["event_id"] for r in await conn.fetch(
             "SELECT event_id FROM dr_override WHERE run_id = $1 AND household_id = $2 AND overridden_at <= $3",
@@ -565,11 +634,18 @@ async def household_earnings(household_id: str, run_id: str, at: datetime | None
     by_type = {t: 0 for t in EARNING_TYPES}
     by_programme = {"sms_offer": 0, "pump_shift": 0, "ac_event": 0}
     entries, fees, this_month = [], 0, 0
+    pool = None     # the latest settled day's pooled payments (solar absorbed, battery rebate)
     for r in rows:
         settled_at = datetime.combine(r["date"], datetime.min.time(), timezone.utc) + SETTLED_AFTER
         if settled_at > c.cutoff or r["linked_event_id"] in overridden:
             continue
         amount = int(r["amount_paise"])
+        if r["type"] in POOL_TYPES:
+            if pool is None or pool["date"] != r["date"].isoformat():
+                pool = {"date": r["date"].isoformat(), "scaling_factor": float(r["payout_scaling_factor"]),
+                        "period_budget_paise": int(r["period_budget_paise"]), "matched_kwh": 0.0, "paid_paise": 0}
+            pool["matched_kwh"] = round(pool["matched_kwh"] + float(r["matched_kwh"] or 0), 3)
+            pool["paid_paise"] += amount
         if r["type"] == "backup_fee":
             fees += amount
             continue
@@ -582,14 +658,53 @@ async def household_earnings(household_id: str, run_id: str, at: datetime | None
         by_type[r["type"]] = by_type.get(r["type"], 0) + amount
         if (r["date"].year, r["date"].month) == (month.year, month.month):
             this_month += amount
-        entries.append({"date": r["date"].isoformat(), "type": r["type"], "programme": programme, "amount_paise": amount,
+        entries.append({"id": r["id"], "date": r["date"].isoformat(), "type": r["type"], "programme": programme,
+                        "amount_paise": amount,
                         "kwh": float(r["matched_kwh"]) if r["matched_kwh"] is not None else None,
                         "event_id": r["linked_event_id"]})
     out = {"total_paise": sum(by_type.values()), "this_month_paise": this_month, "by_type": by_type,
-           "by_programme": by_programme, "entries": entries}
+           "by_programme": by_programme, "entries": entries, "pool": pool}
     if backup_premise:
         out["backup_fees_paise"] = fees
     return out
+
+
+@router.get("/api/household/{household_id}/earnings/{entry_id}")
+async def household_earning_detail(household_id: str, entry_id: int, run_id: str, at: datetime | None = None) -> dict:
+    """One ledger entry with what it was worked out from ("why this amount").
+    404 if it isn't this household's, or isn't settled yet at `at`."""
+    async with db.pool().acquire() as conn:
+        c = await _ctx(conn, household_id, run_id, at)
+        r = await conn.fetchrow(
+            """SELECT id, date, entry_type::text AS type, amount_paise, matched_kwh, deficit_kwh, rank_snapshot,
+                      payout_scaling_factor, period_budget_paise, linked_event_id, running_balance_paise
+               FROM ledger WHERE run_id = $1 AND household_id = $2 AND id = $3""", run_id, household_id, entry_id)
+        settled_at = datetime.combine(r["date"], datetime.min.time(), timezone.utc) + SETTLED_AFTER if r else None
+        if r is None or settled_at > c.cutoff:
+            raise HTTPException(404, "no settled entry with that id for this household and run")
+        n_ranked = None
+        if r["rank_snapshot"] is not None:
+            n_ranked = await conn.fetchval("SELECT count(*) FROM ledger WHERE run_id = $1 AND date = $2 AND entry_type::text = $3",
+                                           run_id, r["date"], r["type"])
+        offer = None
+        if r["type"] == "dr_incentive" and r["linked_event_id"] not in AUTO_EVENTS:
+            o = next((o for o in await _sms_offers(conn, c) if o["event_id"] == r["linked_event_id"]), None)
+            if o:
+                offer = {k: o[k] for k in ("event_id", "level_rs", "window_start", "window_end", "verified_kwh")}
+    if r["type"] == "dr_incentive":
+        basis = {"AUTO-AC": "ac_event", "AUTO-PUMP": "pump_fee"}.get(r["linked_event_id"], "verified_reduction")
+    else:
+        basis = {"absorption_payment": "solar_absorbed", "discharge_rebate": "battery_rebate", "backup_fee": "backup_fee"}.get(r["type"], r["type"])
+    return {"id": r["id"], "date": r["date"].isoformat(), "type": r["type"], "basis": basis,
+            "amount_paise": int(r["amount_paise"]),
+            "matched_kwh": _round(r["matched_kwh"]), "deficit_kwh": _round(r["deficit_kwh"]),
+            "rank": r["rank_snapshot"], "ranked_of": n_ranked,
+            "scaling_factor": float(r["payout_scaling_factor"]), "period_budget_paise": int(r["period_budget_paise"]),
+            "event_id": r["linked_event_id"], "offer": offer, "running_balance_paise": int(r["running_balance_paise"])}
+
+
+def _round(v, n: int = 3):
+    return round(float(v), n) if v is not None else None
 
 
 @router.get("/api/household/{household_id}/usage")
@@ -781,3 +896,70 @@ async def sms_inbound(body: dict = Body(..., examples=[{"message_id": 812, "from
         await conn.execute("UPDATE message SET reply = $1, replied_at = coalesce($2, sent_at) WHERE id = $3",
                            text.strip(), at, msg["id"])
     return {"action": action, "applied": False, "detail": detail}
+
+
+# --- Community and profile (C-3) --------------------------------------------
+
+COMMUNITY_EVENT_KINDS = ("load_shedding_notice", "grid_loss", "grid_return", "overload_trip", "backup_start",
+                         "restore", "dr_auto_ac", "dr_auto_shift", "dr_event_start")
+
+
+@router.get("/api/household/{household_id}/community")
+async def household_community(household_id: str, run_id: str, at: datetime | None = None) -> dict:
+    """The neighbourhood as this household can see it at `at`: battery
+    charge, what LEO has paid out (settled), the critical premises kept on
+    backup (by category, and only those that agreed to be shown), and
+    recent events."""
+    async with db.pool().acquire() as conn:
+        c = await _ctx(conn, household_id, run_id, at)
+        batteries = await _batteries(conn, c)
+        settled_by = c.cutoff - SETTLED_AFTER       # entries dated on or before this day are settled
+        paid = await conn.fetchrow(
+            """SELECT coalesce(sum(amount_paise), 0)::bigint AS paise,
+                      count(DISTINCT household_id) FILTER (WHERE amount_paise > 0) AS n
+               FROM ledger WHERE run_id = $1 AND entry_type::text <> 'backup_fee' AND date <= $2::date""",
+            run_id, settled_by.date())
+        starts = [e for e in await _events(conn, c, "backup_start")]
+        restores = await _events(conn, c, "restore")
+        premise_minutes, premises_on_backup = 0.0, set()
+        for s_ev in starts:
+            for p in s_ev["payload"].get("premises", []):
+                pid = p.get("household_id")
+                end = next((r["ts"] for r in restores if r["ts"] >= s_ev["ts"] and pid in r["payload"].get("household_ids", [])), None)
+                premise_minutes += ((end or c.cutoff) - s_ev["ts"]).total_seconds() / 60
+                premises_on_backup.add(pid)
+        backup_kwh = await conn.fetchval("SELECT coalesce(sum(backup_kwh), 0)::float8 FROM premise_meter "
+                                         "WHERE run_id = $1 AND ts_end <= $2", run_id, c.cutoff)
+        shown = await conn.fetch(
+            """SELECT h.critical_class::text AS category, p.priority_class FROM premise_backup p
+               JOIN household h ON h.id = p.household_id
+               JOIN consent k ON k.household_id = p.household_id AND k.purpose = 'critical_premise_disclosure' AND k.granted
+               ORDER BY p.priority_class, h.critical_class""")
+        n_premises = await conn.fetchval("SELECT count(*) FROM premise_backup")
+        events = await _events(conn, c, *COMMUNITY_EVENT_KINDS)
+    recent = [{"kind": e["kind"], "ts": _iso(e["ts"])} for e in events if c.in_scope(e["scope"])][-8:][::-1]
+    return {"run_id": run_id, "at": _iso(at), "batteries": batteries,
+            "paid_out_paise": int(paid["paise"]), "households_paid": int(paid["n"]),
+            "backup": {"premises_registered": int(n_premises), "premises_served": len(premises_on_backup),
+                       "premise_minutes": round(premise_minutes), "kwh": round(float(backup_kwh), 1),
+                       "shown": [dict(r) for r in shown]},
+            "recent_events": recent}
+
+
+@router.get("/api/household/{household_id}/profile")
+async def household_profile(household_id: str) -> dict:
+    """The connection and, for a critical premise, its backup registration.
+    Not run-scoped."""
+    async with db.pool().acquire() as conn:
+        h = await conn.fetchrow("SELECT id, phase::text AS phase, bus_id, sanctioned_load_kw, has_pv, pv_kwp, is_business, "
+                                "is_critical, critical_class::text AS critical_class, enrolled_at, lang FROM household WHERE id = $1",
+                                household_id)
+        if h is None:
+            raise HTTPException(404, f"no household {household_id!r}")
+        b = await conn.fetchrow("SELECT priority_class, max_current_a FROM premise_backup WHERE household_id = $1", household_id)
+    return {"household_id": h["id"], "phase": h["phase"], "bus_id": h["bus_id"], "lang": h["lang"],
+            "sanctioned_load_kw": _round(h["sanctioned_load_kw"], 2), "has_pv": h["has_pv"],
+            "pv_kwp": _round(h["pv_kwp"], 2) if h["has_pv"] else None, "is_business": h["is_business"],
+            "enrolled_at": h["enrolled_at"].isoformat() if h["enrolled_at"] else None,
+            "backup": ({"category": h["critical_class"], "priority_class": b["priority_class"],
+                        "max_current_a": float(b["max_current_a"])} if b else None)}
