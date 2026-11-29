@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import os
 import time
+import zlib
 from dataclasses import dataclass, field
 from datetime import date as date_cls
 
@@ -612,7 +613,7 @@ def automated_dr(feeder, scenario: dict, truth: pd.DataFrame, plan_date, forecas
     smart_ac = hh["id"].map(t["has_ac"]).fillna(False).to_numpy(bool) & (erng.random(len(hh)) < sd.get("ac_controller_share", 0))
     day_ts = pd.date_range(pd.Timestamp(plan_date, tz="UTC") + pd.Timedelta(minutes=15), periods=96, freq="15min")
     start_h = ((day_ts.hour + day_ts.minute / 60.0 + 5.5 - 0.25) % 24).to_numpy()
-    orng = np.random.default_rng(abs(hash(str(plan_date))) % 2**32)
+    orng = np.random.default_rng(zlib.crc32(str(plan_date).encode()))
     adjust: dict[str, np.ndarray] = {}
     eve = np.where((start_h >= 18) & (start_h < 19))[0]
     lo, hi = sd.get("shift_window_ist", [10, 15])
@@ -768,155 +769,173 @@ def main() -> None:
         init_run(conn, "normal", True, scenario["sim"]["seed"], plan_date, "sim/loop.py recorded run")
         persist_forecast(conn, "normal", forecast_artifacts, nb["dt_id"])
 
-    cur = conn.cursor()
-    cur.execute("SELECT household_id, persona FROM household_truth")
-    hh_persona = dict(cur.fetchall())
-    cur.execute(
-        """SELECT h.id, h.is_business, h.sanctioned_load_kw,
-                  bool_or(a.kind IN ('ac','cooler')) AS has_ac_or_cooler,
-                  bool_or(a.kind = 'pump') AS has_pump
-           FROM household h LEFT JOIN appliance a ON a.household_id = h.id
-           GROUP BY h.id, h.is_business, h.sanctioned_load_kw"""
-    )
-    hh_features = {
-        row[0]: {"is_business": row[1], "typical_window_kw": 0.35 * row[2],
-                  "has_ac_or_cooler": bool(row[3]), "has_pump": bool(row[4])}
-        for row in cur.fetchall()
-    }
-    cur.close()
+    if args.normal_baseline:
+        cur = conn.cursor()
+        cur.execute("SELECT household_id, persona FROM household_truth")
+        hh_persona = dict(cur.fetchall())
+        cur.execute(
+            """SELECT h.id, h.is_business, h.sanctioned_load_kw,
+                      bool_or(a.kind IN ('ac','cooler')) AS has_ac_or_cooler,
+                      bool_or(a.kind = 'pump') AS has_pump
+               FROM household h LEFT JOIN appliance a ON a.household_id = h.id
+               GROUP BY h.id, h.is_business, h.sanctioned_load_kw"""
+        )
+        hh_features = {
+            row[0]: {"is_business": row[1], "typical_window_kw": 0.35 * row[2],
+                      "has_ac_or_cooler": bool(row[3]), "has_pump": bool(row[4])}
+            for row in cur.fetchall()
+        }
+        cur.close()
 
-    print("training the DR bandit offline over simulated history...")
-    # Two-phase alpha, not one fixed value. alpha=0.6 (Architecture
-    # v3.0 §11.2's illustrative value) left the UCB exploration bonus an
-    # order of magnitude larger than the learned prediction even after
-    # 6000 training updates (confirmed: bonus ~0.6-0.9 vs predicted_kwh
-    # ~0.03-0.13), so a bandit SERVED at alpha=0.6 picks almost-pure
-    # exploration forever, which the (1-level) profit penalty then
-    # always resolves to level 0.
-    #
-    # But alpha=0.15 for the *training* phase too (confirmed, the
-    # original single-alpha fix) overcorrects into the opposite trap:
-    # is_business is the only feature distinguishing households BEFORE
-    # any engagement history accumulates, so a low exploration bonus
-    # converges almost immediately onto "only businesses are ever worth
-    # a paid level" and stops trying level>0 on anyone else — meaning no
-    # non-business household's own engagement history (offers_received,
-    # past_response_rate, avg_verified_kwh — the signal that's supposed
-    # to let the bandit tell a price_sensitive household apart from a
-    # non_responsive one with an identical feature vector, Build Spec
-    # §5.4) ever gets the chance to diverge. Training wide (0.6) and
-    # serving narrow (0.15) is the standard fix: explore enough during
-    # the 30 offline days to let real per-household response history
-    # form, then exploit that learned signal for the live event.
-    bandit = LinUCB(alpha=0.6)
-    # Trains against the REAL target households (their real hidden
-    # persona, same as world/households.py assigned — legitimate here,
-    # this is simulated past history standing in for a bandit that
-    # wasn't launched from scratch the morning of its first event, not a
-    # live decision), not a throwaway synthetic population. A separate
-    # population learns nothing transferable: persona is assigned
-    # independently of every feature the bandit can see (confirmed:
-    # world/households.py picks it uniformly at random, unrelated to
-    # appliance ownership or load), so only a household's OWN
-    # accumulated engagement history — offers_received,
-    # past_response_rate, avg_verified_kwh — can ever let the bandit
-    # tell one household apart from another. Training on a different
-    # population builds none of that for the households actually in
-    # today's event.
-    from eval.sweep import engagement_features, record_response
-    engagement_acc = {hh_id: {"offers": 0, "replied": 0, "kwh": 0.0, "ao": 0, "ar": 0, "po": 0, "pr": 0}
-                      for hh_id in hh_features}
-    for day in range(30):
-        # Randomised pilot at real event times/temperatures and a real offer
-        # cadence (same as eval/sweep.py pretrain_bandit, which explains why).
-        start_h = float(rng.choice(np.arange(17.0, 21.0, 0.25)))
-        event = {"start_hour_frac": start_h / 24, "duration_hours": 2.0, "day_of_week_frac": (day % 7) / 7,
-                 "forecast_temp_c": float(rng.uniform(28, 38)), "hours_notice": 20.0}
-        for hh_id, feat in hh_features.items():
-            persona = hh_persona.get(hh_id)
+        print("training the DR bandit offline over simulated history...")
+        # Two-phase alpha, not one fixed value. alpha=0.6 (Architecture
+        # v3.0 §11.2's illustrative value) left the UCB exploration bonus an
+        # order of magnitude larger than the learned prediction even after
+        # 6000 training updates (confirmed: bonus ~0.6-0.9 vs predicted_kwh
+        # ~0.03-0.13), so a bandit SERVED at alpha=0.6 picks almost-pure
+        # exploration forever, which the (1-level) profit penalty then
+        # always resolves to level 0.
+        #
+        # But alpha=0.15 for the *training* phase too (confirmed, the
+        # original single-alpha fix) overcorrects into the opposite trap:
+        # is_business is the only feature distinguishing households BEFORE
+        # any engagement history accumulates, so a low exploration bonus
+        # converges almost immediately onto "only businesses are ever worth
+        # a paid level" and stops trying level>0 on anyone else — meaning no
+        # non-business household's own engagement history (offers_received,
+        # past_response_rate, avg_verified_kwh — the signal that's supposed
+        # to let the bandit tell a price_sensitive household apart from a
+        # non_responsive one with an identical feature vector, Build Spec
+        # §5.4) ever gets the chance to diverge. Training wide (0.6) and
+        # serving narrow (0.15) is the standard fix: explore enough during
+        # the 30 offline days to let real per-household response history
+        # form, then exploit that learned signal for the live event.
+        bandit = LinUCB(alpha=0.6)
+        # Trains against the REAL target households (their real hidden
+        # persona, same as world/households.py assigned — legitimate here,
+        # this is simulated past history standing in for a bandit that
+        # wasn't launched from scratch the morning of its first event, not a
+        # live decision), not a throwaway synthetic population. A separate
+        # population learns nothing transferable: persona is assigned
+        # independently of every feature the bandit can see (confirmed:
+        # world/households.py picks it uniformly at random, unrelated to
+        # appliance ownership or load), so only a household's OWN
+        # accumulated engagement history — offers_received,
+        # past_response_rate, avg_verified_kwh — can ever let the bandit
+        # tell one household apart from another. Training on a different
+        # population builds none of that for the households actually in
+        # today's event.
+        from eval.sweep import engagement_features, record_response
+        engagement_acc = {hh_id: {"offers": 0, "replied": 0, "kwh": 0.0, "ao": 0, "ar": 0, "po": 0, "pr": 0}
+                          for hh_id in hh_features}
+        for day in range(30):
+            # Randomised pilot at real event times/temperatures and a real offer
+            # cadence (same as eval/sweep.py pretrain_bandit, which explains why).
+            start_h = float(rng.choice(np.arange(17.0, 21.0, 0.25)))
+            event = {"start_hour_frac": start_h / 24, "duration_hours": 2.0, "day_of_week_frac": (day % 7) / 7,
+                     "forecast_temp_c": float(rng.uniform(28, 38)), "hours_notice": 20.0}
+            for hh_id, feat in hh_features.items():
+                persona = hh_persona.get(hh_id)
+                if persona is None:
+                    continue
+                household = {"typical_window_kw": feat["typical_window_kw"], "window_variability": 0.3,
+                             "has_ac_or_cooler": float(feat["has_ac_or_cooler"]), "has_pump": float(feat["has_pump"]),
+                             "is_business": float(feat["is_business"])}
+                acc = engagement_acc[hh_id]
+                gap = 30.0 if acc["offers"] == 0 else float(rng.integers(3, 31))
+                engagement = engagement_features(acc, gap, int(rng.integers(0, 4)))
+                level = float(rng.choice(LEVELS))
+                choice = {"level": level, "x": build_feature_vector(household, engagement, event, level)}
+                response = respond_to_offer(
+                    persona, level, window_baseline_kw=feat["typical_window_kw"],
+                    window_hours=event["duration_hours"], window_start_local_hour=start_h,
+                    mean_temperature_c=event["forecast_temp_c"], days_since_last_offer=gap, rng=rng,
+                )
+                bandit.update(choice["x"], response.verified_kwh)
+                record_response(acc, level, response)
+        print("bandit trained.")
+        # Narrow back down for the live decision: theta is already learned,
+        # so the UCB bonus only needs to be large enough to keep adapting,
+        # not large enough to keep randomly trying arms on the one day that
+        # actually gets served to real households and billed.
+        bandit.alpha = 0.15
+
+        # The real event starts "rested" (days_since_last_offer reset) since
+        # the 30 synthetic training days represent history before this
+        # programme's real, regulatorily-capped offer tracking began — only
+        # offers_received/past_response_rate/avg_verified_kwh, the household-
+        # differentiating signal the bandit actually learned from, carry
+        # forward. offers_this_month stays real (0, this being day one).
+        engagement_override = {hh_id: engagement_features(acc, 10.0, 0) for hh_id, acc in engagement_acc.items()}
+
+        print("running the real DR event (selection + SMS send)...")
+        sms_url = os.environ.get("SMS_URL", "http://localhost:8012")
+        dr_result = run_dr_event(
+            conn, bandit, run_id="normal", event_id=f"EVT-{plan_date.isoformat()}-{worst_phase}-{int(dr_local_start):02d}{int(round(dr_local_start % 1 * 60)):02d}",
+            phase=worst_phase, window_start=window_start.to_pydatetime(), window_end=window_end.to_pydatetime(),
+            target_kw=target_kw, v_rupees_per_kwh=V_RUPEES_PER_KWH, event_date=plan_date,
+            forecast_temp_c=mean_temp_c, hours_notice=20.0, sms_url=sms_url, rng=rng,
+            engagement_override=engagement_override,
+        )
+        print(f"DR event: {dr_result['n_sent']} offers sent of {dr_result['n_eligible']} eligible "
+              f"({dr_result['n_holdout']} held out), predicted {dr_result['predicted_kw']:.2f}kW")
+
+        # Run personas' actual responses now (rather than only the bandit's
+        # offline training) so the "normal" run's household loads really
+        # reflect who accepted — this is what run_one_day subtracts from
+        # true load in the DR window.
+
+        window_hours = (window_end - window_start).total_seconds() / 3600.0
+        window_idx = pd.date_range(window_start, window_end, freq="15min", inclusive="left")
+        bus_by_hhid = dict(zip(feeder.household["id"], feeder.household["bus_id"]))
+
+        accepted_reduction_kw: dict[str, float] = {}
+        for offer in dr_result["offers"]:
+            if not offer["sent"]:
+                continue
+            persona = hh_persona.get(offer["household_id"])
             if persona is None:
                 continue
-            household = {"typical_window_kw": feat["typical_window_kw"], "window_variability": 0.3,
-                         "has_ac_or_cooler": float(feat["has_ac_or_cooler"]), "has_pump": float(feat["has_pump"]),
-                         "is_business": float(feat["is_business"])}
-            acc = engagement_acc[hh_id]
-            gap = 30.0 if acc["offers"] == 0 else float(rng.integers(3, 31))
-            engagement = engagement_features(acc, gap, int(rng.integers(0, 4)))
-            level = float(rng.choice(LEVELS))
-            choice = {"level": level, "x": build_feature_vector(household, engagement, event, level)}
+
+            bus_id = bus_by_hhid.get(offer["household_id"])
+            baseline_series = net_load[bus_id].reindex(window_idx) if bus_id in net_load.columns else None
+            window_baseline_kw = float(baseline_series.mean()) if baseline_series is not None and baseline_series.notna().any() else 1.0
+
             response = respond_to_offer(
-                persona, level, window_baseline_kw=feat["typical_window_kw"],
-                window_hours=event["duration_hours"], window_start_local_hour=start_h,
-                mean_temperature_c=event["forecast_temp_c"], days_since_last_offer=gap, rng=rng,
+                persona, offer["level"], window_baseline_kw=window_baseline_kw,
+                window_hours=window_hours, window_start_local_hour=dr_local_start,
+                mean_temperature_c=mean_temp_c, days_since_last_offer=30, rng=rng,
             )
-            bandit.update(choice["x"], response.verified_kwh)
-            record_response(acc, level, response)
-    print("bandit trained.")
-    # Narrow back down for the live decision: theta is already learned,
-    # so the UCB bonus only needs to be large enough to keep adapting,
-    # not large enough to keep randomly trying arms on the one day that
-    # actually gets served to real households and billed.
-    bandit.alpha = 0.15
+            if response.accepted:
+                accepted_reduction_kw[offer["household_id"]] = response.verified_kwh / window_hours
 
-    # The real event starts "rested" (days_since_last_offer reset) since
-    # the 30 synthetic training days represent history before this
-    # programme's real, regulatorily-capped offer tracking began — only
-    # offers_received/past_response_rate/avg_verified_kwh, the household-
-    # differentiating signal the bandit actually learned from, carry
-    # forward. offers_this_month stays real (0, this being day one).
-    engagement_override = {hh_id: engagement_features(acc, 10.0, 0) for hh_id, acc in engagement_acc.items()}
-
-    print("running the real DR event (selection + SMS send)...")
-    sms_url = os.environ.get("SMS_URL", "http://localhost:8012")
-    dr_result = run_dr_event(
-        conn, bandit, run_id="normal", event_id=f"EVT-{plan_date.isoformat()}-{worst_phase}-{int(dr_local_start):02d}{int(round(dr_local_start % 1 * 60)):02d}",
-        phase=worst_phase, window_start=window_start.to_pydatetime(), window_end=window_end.to_pydatetime(),
-        target_kw=target_kw, v_rupees_per_kwh=V_RUPEES_PER_KWH, event_date=plan_date,
-        forecast_temp_c=mean_temp_c, hours_notice=20.0, sms_url=sms_url, rng=rng,
-        engagement_override=engagement_override,
-    )
-    print(f"DR event: {dr_result['n_sent']} offers sent of {dr_result['n_eligible']} eligible "
-          f"({dr_result['n_holdout']} held out), predicted {dr_result['predicted_kw']:.2f}kW")
-
-    # Run personas' actual responses now (rather than only the bandit's
-    # offline training) so the "normal" run's household loads really
-    # reflect who accepted — this is what run_one_day subtracts from
-    # true load in the DR window.
-
-    window_hours = (window_end - window_start).total_seconds() / 3600.0
-    window_idx = pd.date_range(window_start, window_end, freq="15min", inclusive="left")
-    bus_by_hhid = dict(zip(feeder.household["id"], feeder.household["bus_id"]))
-
-    accepted_reduction_kw: dict[str, float] = {}
-    for offer in dr_result["offers"]:
-        if not offer["sent"]:
-            continue
-        persona = hh_persona.get(offer["household_id"])
-        if persona is None:
-            continue
-
-        bus_id = bus_by_hhid.get(offer["household_id"])
-        baseline_series = net_load[bus_id].reindex(window_idx) if bus_id in net_load.columns else None
-        window_baseline_kw = float(baseline_series.mean()) if baseline_series is not None and baseline_series.notna().any() else 1.0
-
-        response = respond_to_offer(
-            persona, offer["level"], window_baseline_kw=window_baseline_kw,
-            window_hours=window_hours, window_start_local_hour=dr_local_start,
-            mean_temperature_c=mean_temp_c, days_since_last_offer=30, rng=rng,
-        )
-        if response.accepted:
-            accepted_reduction_kw[offer["household_id"]] = response.verified_kwh / window_hours
-
-    cur = conn.cursor()
-    for hh_id, reduction_kw in accepted_reduction_kw.items():
-        cur.execute(
-            "UPDATE dr_offer SET replied = TRUE, verified_kwh = %s WHERE run_id='normal' AND event_id=%s AND household_id=%s",
-            (reduction_kw * window_hours, dr_result["event_id"], hh_id),
-        )
-    conn.commit()
-    cur.close()
-    print(f"{len(accepted_reduction_kw)} households accepted; total reduction "
-          f"{sum(accepted_reduction_kw.values()):.2f}kW")
+        cur = conn.cursor()
+        for hh_id, reduction_kw in accepted_reduction_kw.items():
+            cur.execute(
+                "UPDATE dr_offer SET replied = TRUE, verified_kwh = %s WHERE run_id='normal' AND event_id=%s AND household_id=%s",
+                (reduction_kw * window_hours, dr_result["event_id"], hh_id),
+            )
+        conn.commit()
+        cur.close()
+        print(f"{len(accepted_reduction_kw)} households accepted; total reduction "
+              f"{sum(accepted_reduction_kw.values()):.2f}kW")
+    else:
+        # Partial recording (--no-normal-baseline): 'normal' and its DR event
+        # are already in the database. Reuse them as recorded; running the
+        # bandit and the event again would mark extra replies on 'normal'.
+        cur = conn.cursor()
+        cur.execute("SELECT id, phase FROM dr_event WHERE run_id = 'normal' ORDER BY window_start DESC LIMIT 1")
+        row = cur.fetchone()
+        if row is None:
+            raise SystemExit("--no-normal-baseline needs a recorded 'normal' run with its DR event; record it first")
+        window_hours = (window_end - window_start).total_seconds() / 3600.0
+        cur.execute("SELECT household_id, verified_kwh FROM dr_offer WHERE run_id = 'normal' AND event_id = %s "
+                    "AND replied AND verified_kwh IS NOT NULL", (row[0],))
+        accepted_reduction_kw = {hh: float(kwh) / window_hours for hh, kwh in cur.fetchall()}
+        cur.execute("SELECT count(*) FROM dr_offer WHERE run_id = 'normal' AND event_id = %s AND sent_at IS NOT NULL", (row[0],))
+        dr_result = {"event_id": row[0], "phase": row[1], "n_sent": int(cur.fetchone()[0])}
+        cur.close()
+        print(f"reusing the recorded DR event {row[0]}: {len(accepted_reduction_kw)} households accepted")
 
     net = build_pandapower_net(feeder, nb["transformer_kva"], nb["nominal_v_ln"])
 
@@ -950,7 +969,8 @@ def main() -> None:
         interval_hours = 0.25
         write_meter_intervals(
             conn, "normal", feeder, true_load, true_pv, target_ts, accepted_reduction_kw,
-            (window_start, window_end), interval_hours, rng,
+            (window_start, window_end), interval_hours,
+            np.random.default_rng(scenario["sim"]["seed"] + 11),
         )
         print("done.")
 
@@ -984,15 +1004,7 @@ def main() -> None:
         record_day("load_shedding", True, plan_date, approved_plans, accepted_reduction_kw,
             dr_window=(window_start, window_end), load_adjust=auto_adjust,
             outages=(Outage(outage_start, outage_end),), notice=notice)
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO event (run_id, ts, kind, scope, source, payload) VALUES (%s,%s,'alert_sent','all','leo',%s)",
-            ("load_shedding", (notice.notice_ts + pd.Timedelta(minutes=5)).to_pydatetime(), psycopg2.extras.Json({
-                "n_households": int(len(feeder.household)), "channel": "sms",
-                "message": "Scheduled power cut 19:40-21:10 tonight. Please charge phones and home inverters now."})),
-        )
-        conn.commit()
-        cur.close()
+        # Households are told by cloud.alerts, from the load_shedding_notice event the gateway recorded.
         write_dr_window_events(conn, "load_shedding", dr_result, window_start, window_end, len(accepted_reduction_kw))
         write_auto_dr_events(conn, "load_shedding", auto_summary, approval_ts, window_start)
 
@@ -1025,6 +1037,14 @@ def main() -> None:
         init_run(conn, "surplus_baseline", False, seed, surplus_date,
                  "sim/loop.py recorded run: sunny low-demand day, battery disabled")
         record_day("surplus_baseline", False, surplus_date, None, {}, forecast_run_id="surplus")
+
+    # Tell households about what was just recorded: the alert job reads the
+    # events above and sends each household its message (cloud/alerts.py).
+    # Safe to re-run: nothing is sent twice.
+    from cloud.alerts import dispatch_alerts
+    from cloud.alerts import _all_runs
+    for run_id in _all_runs(conn):
+        print(f"alerts for {run_id}: {dispatch_alerts(conn, run_id)} message(s) sent")
 
     devices.close()
     conn.close()
