@@ -6,6 +6,7 @@ sensor readings and the backup circuit.
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 
 from fastapi import APIRouter, Body, HTTPException
@@ -80,6 +81,17 @@ async def _record_decision(conn, run_id: str, decision: str, by: str, reason: st
                        run_id, decision, by, reason)
 
 
+async def _record_plan_approved(conn, run_id: str, ts, approved_by: str) -> None:
+    """The `plan_approved` event (contracts/events.md C-1): the approval trail
+    on the timeline. Operator-only; households are not alerted."""
+    plan_date = await conn.fetchval("SELECT min(plan_date) FROM plan WHERE run_id = $1", run_id)
+    await conn.execute(
+        """INSERT INTO event (run_id, ts, kind, scope, source, payload)
+           VALUES ($1, $2, 'plan_approved', 'all', 'operator', $3::jsonb)""",
+        run_id, ts, json.dumps({"plan_date": plan_date.isoformat() if plan_date else None,
+                                "approved_by": approved_by}))
+
+
 @router.post("/api/plan/{run_id}/{phase}/approve")
 async def approve_plan_endpoint(run_id: str, phase: str, approved_by: str = "operator-1") -> dict:
     """The Approve button (§8.3): "the single most important interaction
@@ -89,11 +101,15 @@ async def approve_plan_endpoint(run_id: str, phase: str, approved_by: str = "ope
     pre-recorded-video decision) are left as they were.
     """
     async with db.pool().acquire() as conn:
-        await conn.execute(
+        done = await conn.execute(
             """UPDATE plan SET approved_at = now(), approved_by = $3
                WHERE run_id = $1 AND phase = $2 AND approved_at IS NULL""",
             run_id, phase, approved_by,
         )
+        if done != "UPDATE 0" and not await conn.fetchval(
+                "SELECT 1 FROM plan WHERE run_id = $1 AND approved_at IS NULL LIMIT 1", run_id):
+            # The last phase just got approved: the whole plan is.
+            await _record_plan_approved(conn, run_id, await conn.fetchval("SELECT now()"), approved_by)
         row = await conn.fetchrow(
             "SELECT approved_at, approved_by FROM plan WHERE run_id = $1 AND phase = $2 LIMIT 1",
             run_id, phase,
@@ -115,10 +131,12 @@ async def approve_whole_plan(run_id: str, approved_by: str = "operator-1") -> di
         if sim_start is None:
             raise HTTPException(404, f"no run {run_id!r}")
         stamp = sim_start - timedelta(hours=6)
-        await conn.execute(
+        done = await conn.execute(
             "UPDATE plan SET approved_at = $2, approved_by = $3 WHERE run_id = $1 AND approved_at IS NULL",
             run_id, stamp, approved_by,
         )
+        if done != "UPDATE 0":
+            await _record_plan_approved(conn, run_id, stamp, approved_by)
         await _record_decision(conn, run_id, "approved", approved_by)
         row = await conn.fetchrow(
             "SELECT min(approved_at) AS approved_at, max(approved_by) AS approved_by FROM plan WHERE run_id = $1", run_id)

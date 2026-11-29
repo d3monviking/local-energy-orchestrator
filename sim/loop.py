@@ -34,6 +34,7 @@ import pandas as pd
 import pandapower as pp
 import psycopg2
 import psycopg2.extras
+import requests
 
 from world.feeder import build_feeder, load_scenario
 from world.households import assign_ownership_and_truth, generate_true_load
@@ -44,7 +45,7 @@ from gateway.network_model import (
 )
 from gateway.forecast.load_model import build_features, FEATURE_COLUMNS, train as train_load_model
 from gateway.forecast.pv_model import unit_pv_output_kw, fit_k, compute_clear_midday_mask, pass0_initial_load_estimate
-from gateway.forecast.run import ForecastInputs, run_day_ahead_plan, approve_plan
+from gateway.forecast.run import ForecastInputs, run_day_ahead_plan
 from cloud.dr_engine.linucb import LinUCB, build_feature_vector, LEVELS
 from cloud.dr_engine.selection import run_dr_event, ensure_default_consent
 from sim.personas import respond_to_offer
@@ -59,6 +60,8 @@ IST_OFFSET_HOURS = 5.5
 TRIP_THRESHOLD_PCT = 100.0
 TRIP_CONSECUTIVE_INTERVALS = 4
 TRIP_REPAIR_INTERVALS = 8
+
+API_URL = os.environ.get("API_URL", "http://localhost:8030")   # the cloud API: the operator console's Approve button
 
 V_RUPEES_PER_KWH = 7.92  # IEX evening peak premium (research note); energy value of a kWh cut
 
@@ -78,7 +81,7 @@ def _clear_existing_run(conn, run_id: str) -> None:
     for table in [
         "dispatch", "network_result", "phase_limit", "plan", "mode_transition", "forecast",
         "dr_offer", "dr_event", "recommendation", "ledger", "period_revenue",
-        "sensor_reading", "meter_interval", "battery_telemetry", "premise_meter", "event",
+        "sensor_reading", "meter_interval", "battery_telemetry", "premise_meter", "event", "plan_decision",
     ]:
         cur.execute(f"DELETE FROM {table} WHERE run_id = %s", (run_id,))
     cur.execute("DELETE FROM run WHERE run_id = %s", (run_id,))
@@ -145,6 +148,45 @@ def init_run(conn, run_id: str, leo_enabled: bool, seed: int, plan_date: date_cl
     cur.close()
 
 
+def draft_plan(conn, run_id: str, plan_date: date_cls, plans: dict) -> None:
+    """Write the day-ahead plan unapproved, and the plan_drafted event."""
+    cur = conn.cursor()
+    for phase, plan in plans.items():
+        for iv in plan["intervals"]:
+            cur.execute(
+                """INSERT INTO plan (run_id, plan_date, phase, ts_end, setpoint_kw, mode,
+                       planner, reserve_kwh, approved_at, approved_by)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,NULL,NULL)""",
+                (run_id, plan_date, phase, iv["ts_end"], iv["setpoint_kw"], iv["mode"],
+                 plan["planner"], plan["reserve_floor_kwh"]),
+            )
+    drafted_at = pd.Timestamp(plan_date, tz="UTC") - pd.Timedelta(hours=10)   # 19:30 IST on D-1
+    cur.execute(
+        "INSERT INTO event (run_id, ts, kind, scope, source, payload) VALUES (%s,%s,'plan_drafted','all','gateway',%s)",
+        (run_id, drafted_at.to_pydatetime(), psycopg2.extras.Json({"plan_date": plan_date.isoformat(), "run_id": run_id})),
+    )
+    conn.commit()
+    cur.close()
+
+
+def approve_via_api(run_id: str) -> None:
+    """The operator's Approve click: POST /api/plan/{run_id}/approve."""
+    try:
+        r = requests.post(f"{API_URL}/api/plan/{run_id}/approve", timeout=30)
+        r.raise_for_status()
+    except requests.RequestException as exc:
+        raise SystemExit(f"could not approve the plan for {run_id!r} through the API at {API_URL} ({exc}). "
+                         "Start the cloud service (docker compose up -d cloud), or record with --no-approval.")
+
+
+def plan_is_approved(conn, run_id: str) -> bool:
+    cur = conn.cursor()
+    cur.execute("SELECT count(*) FILTER (WHERE approved_at IS NULL), count(*) FROM plan WHERE run_id = %s", (run_id,))
+    unapproved, total = cur.fetchone()
+    cur.close()
+    return total > 0 and unapproved == 0
+
+
 def run_day(
     conn,
     run_id: str,
@@ -155,7 +197,7 @@ def run_day(
     net,
     household_load_full_kw: pd.DataFrame,
     gross_load_kw: pd.DataFrame,
-    approved_plans: dict | None,
+    plans: dict | None,
     accepted_reduction_kw: dict[str, float],
     devices: Field,
     rng: np.random.Generator,
@@ -164,6 +206,7 @@ def run_day(
     outages: tuple[Outage, ...] = (),
     notice: Notice | None = None,
     forecast_run_id: str = "normal",
+    approve: bool = True,
 ) -> dict:
     """One simulated day, with every LEO decision made by the edge gateway.
 
@@ -190,22 +233,24 @@ def run_day(
     day_start = pd.Timestamp(plan_date, tz="UTC")
     target_ts = pd.date_range(day_start + INTERVAL, periods=96, freq="15min")
 
-    cur = conn.cursor()
-    if leo_enabled and approved_plans is not None:
-        for phase, plan in approved_plans.items():
-            for iv in plan["intervals"]:
-                cur.execute(
-                    """INSERT INTO plan (run_id, plan_date, phase, ts_end, setpoint_kw, mode,
-                           planner, reserve_kwh, approved_at, approved_by)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-                    (run_id, plan_date, phase, iv["ts_end"], iv["setpoint_kw"], iv["mode"],
-                     plan["planner"], plan["reserve_floor_kwh"], plan["approved_at"], plan["approved_by"]),
-                )
-        conn.commit()
+    # Day-ahead job output: the plan is written as a DRAFT with a plan_drafted
+    # event (19:30 IST on D-1). The operator approves it through the console's
+    # API (stamped 23:30 IST on D-1). The gateway refuses a day whose plan is
+    # not approved, so an unapproved day runs idle: batteries commanded
+    # nothing, everything still recorded.
+    control = leo_enabled
+    if leo_enabled and plans is not None:
+        draft_plan(conn, run_id, plan_date, plans)
+        if approve:
+            approve_via_api(run_id)
+        if not plan_is_approved(conn, run_id):
+            print(f"  plan for {run_id} is not approved: the gateway stays idle (shadow mode) for this day")
+            control = False
 
+    cur = conn.cursor()
     devices.pause_clock()
     devices.install({b["phase"]: (b["capacity_kwh"], b["power_kw"]) for b in scenario["battery_blocks"]})
-    devices.gateway_start(run_id, plan_date, control=leo_enabled, plan_run_id=run_id, forecast_run_id=forecast_run_id)
+    devices.gateway_start(run_id, plan_date, control=control, plan_run_id=run_id, forecast_run_id=forecast_run_id)
 
     bus_id_by_hhid = dict(zip(feeder.household["id"], feeder.household["bus_id"]))
     hh_bus_by_phase = {p: feeder.household.loc[feeder.household["phase"] == p, "bus_id"].tolist() for p in PHASES}
@@ -677,6 +722,9 @@ def main() -> None:
                          help="write meter_interval rows for 'normal' (needed by settlement)")
     parser.add_argument("--load-shedding", action=argparse.BooleanOptionalAction, default=True,
                          help="produce the 'load_shedding' run (notice -> Pre-outage -> planned cut)")
+    parser.add_argument("--approval", action=argparse.BooleanOptionalAction, default=True,
+                        help="the operator approves each day's plan through the API (default). --no-approval "
+                             "leaves plans as drafts: the gateway refuses them and the day runs idle")
     parser.add_argument("--surplus", action=argparse.BooleanOptionalAction, default=True,
                          help="produce the 'surplus'/'surplus_baseline' midday-overvoltage runs")
     parser.add_argument("--surplus-date", default="2026-02-11",
@@ -707,10 +755,6 @@ def main() -> None:
         gross_load_history_by_phase=gross_history, static_features_by_phase=static_features,
         holidays_set=holidays_set, festivals_set=set(), artifacts=forecast_artifacts,
     )
-    approved_plans = {
-        p: approve_plan(plan, "operator-1", run_time_1400 + pd.Timedelta(hours=4))
-        for p, plan in plans.items()
-    }
 
     # DR covers what the battery plan can't: the forecast load still above
     # the transformer's per-phase rating after planned discharge, in the
@@ -755,6 +799,7 @@ def main() -> None:
         return np.random.default_rng(seed + 100)
 
     def record_day(run_id: str, leo: bool, date_, plans, reductions, **kw):
+        kw.setdefault("approve", args.approval)
         return run_day(conn, run_id, leo, date_, scenario, feeder, net, net_load, true_load, plans, reductions,
                        devices, world_rng(), **kw)
 
@@ -950,7 +995,7 @@ def main() -> None:
     if args.normal_baseline:
         print("\n=== LEO-on run ('normal') ===")
         t0 = time.perf_counter()
-        record_day("normal", True, plan_date, approved_plans, accepted_reduction_kw,
+        record_day("normal", True, plan_date, plans, accepted_reduction_kw,
             dr_window=(window_start, window_end), load_adjust=auto_adjust)
         write_dr_window_events(conn, "normal", dr_result, window_start, window_end, len(accepted_reduction_kw))
         write_auto_dr_events(conn, "normal", auto_summary, approval_ts, window_start)
@@ -984,7 +1029,7 @@ def main() -> None:
         init_run(conn, "outage", True, seed, plan_date,
                  f"sim/loop.py recorded run: unplanned upstream fault {outage_start}–{outage_end}")
         copy_dr_rows(conn, "normal", "outage")
-        record_day("outage", True, plan_date, approved_plans, accepted_reduction_kw,
+        record_day("outage", True, plan_date, plans, accepted_reduction_kw,
             dr_window=(window_start, window_end), load_adjust=auto_adjust,
             outages=(Outage(outage_start, outage_end),))
         write_dr_window_events(conn, "outage", dr_result, window_start, window_end, len(accepted_reduction_kw))
@@ -1001,7 +1046,7 @@ def main() -> None:
         init_run(conn, "load_shedding", True, seed, plan_date,
                  f"sim/loop.py recorded run: DISCOM load-shedding notice {notice.notice_ts}, cut {outage_start}–{outage_end}")
         copy_dr_rows(conn, "normal", "load_shedding")
-        record_day("load_shedding", True, plan_date, approved_plans, accepted_reduction_kw,
+        record_day("load_shedding", True, plan_date, plans, accepted_reduction_kw,
             dr_window=(window_start, window_end), load_adjust=auto_adjust,
             outages=(Outage(outage_start, outage_end),), notice=notice)
         # Households are told by cloud.alerts, from the load_shedding_notice event the gateway recorded.
@@ -1023,16 +1068,12 @@ def main() -> None:
             gross_load_history_by_phase=gross_history, static_features_by_phase=static_features,
             holidays_set=holidays_set, festivals_set=set(), artifacts=surplus_artifacts,
         )
-        surplus_approved = {
-            p: approve_plan(plan, "operator-1", surplus_run_time + pd.Timedelta(hours=4))
-            for p, plan in surplus_plans.items()
-        }
         init_run(conn, "surplus", True, seed, surplus_date,
                  "sim/loop.py recorded run: sunny low-demand day, midday PV export")
         persist_forecast(conn, "surplus", surplus_artifacts, nb["dt_id"])
         sfc = sum(np.array(surplus_plans[p]["forecast_p50_kw"]) for p in PHASES)
         s_adjust, s_summary = automated_dr(feeder, scenario, truth, surplus_date, sfc, weather_15min, net_load)
-        record_day("surplus", True, surplus_date, surplus_approved, {}, load_adjust=s_adjust, forecast_run_id="surplus")
+        record_day("surplus", True, surplus_date, surplus_plans, {}, load_adjust=s_adjust, forecast_run_id="surplus")
         write_auto_dr_events(conn, "surplus", s_summary, surplus_run_time + pd.Timedelta(hours=4), None)
         init_run(conn, "surplus_baseline", False, seed, surplus_date,
                  "sim/loop.py recorded run: sunny low-demand day, battery disabled")
