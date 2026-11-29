@@ -21,7 +21,7 @@ Served by `cloud/routes/household.py`. Owner: Household stream. Consumers: the A
   "household_id": "HH-103", "phase": "Y", "lang": "kn",
   "grid": "on",                       // "on" | "outage" | "backup"   (backup = this premise is on the backup circuit now)
   "outage": null,                     // or {"since", "expected_end", "cause", "planned": true}
-  "backup": null,                     // {"since", "limit_a", "limit_kw", "drawn_kwh"} until this premise's restore
+  "backup": null,                     // {"since", "limit_a", "limit_kw", "drawn_kwh", "current_a", "current_as_of"} until this premise's restore; current_a = the latest 15-min reading, null until the first
   "tonight": {"peak_start": "…", "peak_end": "…", "peak_kw": 153.5, "transformer_kva": 100, "stress": "high"},
   "is_backup_premise": false,
   "next_action": {"kind": "dr_offer", "id": "EVT-…", "title": "…"},    // most relevant thing to do, or null

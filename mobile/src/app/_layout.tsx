@@ -29,7 +29,11 @@ function RootStack() {
         contentStyle: { backgroundColor: colors.bg },
       }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="onboarding" options={{ headerShown: false }} />
       <Stack.Screen name="picker" options={{ headerShown: false }} />
+      <Stack.Screen name="profile" options={{ title: t('tabProfile') }} />
+      <Stack.Screen name="backup" options={{ title: t('backupTitle') }} />
+      <Stack.Screen name="help" options={{ title: t('helpTitle') }} />
       <Stack.Screen name="settings" options={{ title: t('replaySettings') }} />
       <Stack.Screen name="alerts" options={{ title: t('alertsTitle') }} />
       <Stack.Screen name="consents" options={{ title: t('consentTitle') }} />

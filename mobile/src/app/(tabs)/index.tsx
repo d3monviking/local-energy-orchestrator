@@ -1,6 +1,6 @@
 // Home: is the power on, what's happening tonight, what to do.
 import { router, useFocusEffect } from 'expo-router';
-import { Bell, CalendarClock, ChevronRight, ClipboardList, Gauge, History, Lightbulb, ShieldCheck, Zap, type LucideIcon } from '@/icons';
+import { Bell, CalendarClock, ChevronRight, CircleHelp, ClipboardList, History, Lightbulb, ShieldCheck, Zap, type LucideIcon } from '@/icons';
 import { useCallback, useRef } from 'react';
 import { Pressable, View } from 'react-native';
 
@@ -49,7 +49,7 @@ export default function HomeScreen() {
     <Screen safeTop onRefresh={refreshAll} refreshing={home.loading}>
       {/* Header: who, greeting, alerts bell */}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m, paddingHorizontal: space.l }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('tabProfile')} onPress={() => router.navigate('/profile')}
+        <Pressable accessibilityRole="button" accessibilityLabel={t('tabProfile')} onPress={() => router.push('/profile')}
           style={{ width: 44, height: 44, borderRadius: radius.full, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }}>
           <RoleIcon size={20} color={colors.onPrimary} />
         </Pressable>
@@ -144,9 +144,13 @@ export default function HomeScreen() {
 
           <Section title={t('quickActions')}>
             <View style={{ flexDirection: 'row', gap: space.s }}>
-              <QuickAction icon={Bell} label={t('qaAlerts')} onPress={() => router.push('/alerts')} />
+              {h.is_backup_premise ? (
+                <QuickAction icon={ShieldCheck} label={t('qaBackup')} onPress={() => router.push('/backup')} />
+              ) : (
+                <QuickAction icon={Bell} label={t('qaAlerts')} onPress={() => router.push('/alerts')} />
+              )}
               <QuickAction icon={ClipboardList} label={t('qaJoin')} onPress={() => router.push('/enrol')} />
-              <QuickAction icon={Gauge} label={t('qaConsent')} onPress={() => router.push('/consents')} />
+              <QuickAction icon={CircleHelp} label={t('qaHelp')} onPress={() => router.push('/help')} />
               <QuickAction icon={History} label={t('qaReplay')} onPress={() => router.push('/settings')} />
             </View>
           </Section>

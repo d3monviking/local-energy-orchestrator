@@ -17,6 +17,8 @@ export type Settings = {
   largeText: boolean;
   /** null = use the default (EXPO_PUBLIC_API_URL or the dev-server laptop). */
   apiUrlOverride: string | null;
+  /** The intro slides have been seen (or skipped). */
+  onboarded: boolean;
 };
 
 const DEFAULTS: Settings = {
@@ -26,6 +28,7 @@ const DEFAULTS: Settings = {
   lang: 'en',
   largeText: false,
   apiUrlOverride: null,
+  onboarded: false,
 };
 
 const KEY = 'leo.settings.v1';
@@ -49,7 +52,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     AsyncStorage.getItem(KEY)
       .then((raw) => {
-        if (raw) setSettings({ ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) });
+        if (!raw) return;
+        const saved = JSON.parse(raw) as Partial<Settings>;
+        setSettings({ ...DEFAULTS, onboarded: saved.household != null, ...saved });
       })
       .catch(() => {})
       .finally(() => setReady(true));
