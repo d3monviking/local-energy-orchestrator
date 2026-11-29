@@ -117,3 +117,31 @@ export function useApi<T>(path: string | null, opts: { scoped?: boolean; params?
     refresh,
   };
 }
+
+/**
+ * POST actions (reply, opt out, consent, enrol, mark read). Scoped actions
+ * send the run and the replay moment, so the API's time rules (e.g. no
+ * reply once the window has started) follow the replay bar.
+ * `send` resolves to the answer, or null on failure (then `error` is set).
+ */
+export function useAction() {
+  const { apiUrl, runId, at, lang } = useApp();
+  const [state, setState] = useState<{ busy: boolean; error: string | null; offline: boolean }>({ busy: false, error: null, offline: false });
+
+  const send = useCallback(
+    async <R,>(path: string, opts: { body?: unknown; params?: Record<string, string>; scoped?: boolean } = {}): Promise<R | null> => {
+      setState({ busy: true, error: null, offline: false });
+      try {
+        const params = { ...((opts.scoped ?? true) ? { run_id: runId, at } : {}), ...(opts.params ?? {}) };
+        const r = await request<R>(apiUrl, path, { method: 'POST', body: opts.body, params, lang });
+        setState({ busy: false, error: null, offline: false });
+        return r;
+      } catch (e: unknown) {
+        setState({ busy: false, error: e instanceof Error ? e.message : String(e), offline: !(e instanceof ApiError) });
+        return null;
+      }
+    },
+    [apiUrl, runId, at, lang],
+  );
+  return { ...state, send };
+}

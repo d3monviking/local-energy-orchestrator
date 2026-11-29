@@ -1,0 +1,32 @@
+// The icons the app uses, imported one by one: importing from the package
+// root makes Metro bundle all ~1,600 Lucide icons (it can't drop unused ones).
+export type { LucideIcon } from 'lucide-react-native';
+export { default as BatteryCharging } from 'lucide-react-native/icons/battery-charging';
+export { default as Bell } from 'lucide-react-native/icons/bell';
+export { default as CalendarClock } from 'lucide-react-native/icons/calendar-clock';
+export { default as ChartColumn } from 'lucide-react-native/icons/chart-column';
+export { default as ChevronRight } from 'lucide-react-native/icons/chevron-right';
+export { default as CircleCheck } from 'lucide-react-native/icons/circle-check';
+export { default as CircleUser } from 'lucide-react-native/icons/circle-user';
+export { default as ClipboardList } from 'lucide-react-native/icons/clipboard-list';
+export { default as Clock } from 'lucide-react-native/icons/clock';
+export { default as CloudOff } from 'lucide-react-native/icons/cloud-off';
+export { default as Droplets } from 'lucide-react-native/icons/droplets';
+export { default as Fan } from 'lucide-react-native/icons/fan';
+export { default as Gauge } from 'lucide-react-native/icons/gauge';
+export { default as Gift } from 'lucide-react-native/icons/gift';
+export { default as HeartHandshake } from 'lucide-react-native/icons/heart-handshake';
+export { default as History } from 'lucide-react-native/icons/history';
+export { default as House } from 'lucide-react-native/icons/house';
+export { default as Info } from 'lucide-react-native/icons/info';
+export { default as Lightbulb } from 'lucide-react-native/icons/lightbulb';
+export { default as MessageSquare } from 'lucide-react-native/icons/message-square';
+export { default as Plug } from 'lucide-react-native/icons/plug';
+export { default as PlugZap } from 'lucide-react-native/icons/plug-zap';
+export { default as Repeat } from 'lucide-react-native/icons/repeat';
+export { default as ShieldCheck } from 'lucide-react-native/icons/shield-check';
+export { default as Sun } from 'lucide-react-native/icons/sun';
+export { default as TriangleAlert } from 'lucide-react-native/icons/triangle-alert';
+export { default as Type } from 'lucide-react-native/icons/type';
+export { default as Wallet } from 'lucide-react-native/icons/wallet';
+export { default as Zap } from 'lucide-react-native/icons/zap';

@@ -35,6 +35,17 @@ export function momentsFor(run: Run): { key: string; label: Record<Lang, string>
   return MOMENTS.map((m) => ({ key: m.key, label: m.label, at: momentTime(run, m) }));
 }
 
+const MONTHS: Record<Lang, string[]> = {
+  en: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+  kn: ['ಜನ', 'ಫೆಬ್ರ', 'ಮಾರ್ಚ್', 'ಏಪ್ರಿ', 'ಮೇ', 'ಜೂನ್', 'ಜುಲೈ', 'ಆಗ', 'ಸೆಪ್ಟೆಂ', 'ಅಕ್ಟೋ', 'ನವೆಂ', 'ಡಿಸೆಂ'],
+};
+
+/** A calendar date ("2026-04-27") as "27 Apr". */
+export function formatDay(date: string, lang: Lang): string {
+  const [, m, d] = date.split('-').map(Number);
+  return `${d} ${MONTHS[lang][m - 1]}`;
+}
+
 /** "27 Apr, 7:50 pm" in IST. */
 export function formatIst(iso: string, lang: Lang, withDate = true): string {
   const t = new Date(new Date(iso).getTime() + IST_OFFSET_MS);
@@ -42,10 +53,7 @@ export function formatIst(iso: string, lang: Lang, withDate = true): string {
   const min = t.getUTCMinutes();
   const h12 = h % 12 || 12;
   const hm = min ? `${h12}:${String(min).padStart(2, '0')}` : `${h12}`;
-  const months = lang === 'kn'
-    ? ['ಜನ', 'ಫೆಬ್ರ', 'ಮಾರ್ಚ್', 'ಏಪ್ರಿ', 'ಮೇ', 'ಜೂನ್', 'ಜುಲೈ', 'ಆಗ', 'ಸೆಪ್ಟೆಂ', 'ಅಕ್ಟೋ', 'ನವೆಂ', 'ಡಿಸೆಂ']
-    : ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const date = `${t.getUTCDate()} ${months[t.getUTCMonth()]}`;
+  const date = `${t.getUTCDate()} ${MONTHS[lang][t.getUTCMonth()]}`;
   const time = lang === 'kn' ? hm : `${hm} ${h < 12 ? 'am' : 'pm'}`;
   return withDate ? `${date}, ${time}` : time;
 }
