@@ -66,7 +66,8 @@ def api(world):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    threading.Thread(target=server.run, daemon=True).start()
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
     base = f"http://127.0.0.1:{port}"
     for _ in range(100):
         try:
@@ -76,6 +77,7 @@ def api(world):
             time.sleep(0.05)
     yield base + "/api"
     server.should_exit = True
+    thread.join(5)          # the app's DB pool is global: let it close before the next module's app opens one
 
 
 def get(api, path, at=None, lang=None, **params):
