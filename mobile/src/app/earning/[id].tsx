@@ -35,6 +35,7 @@ export default function EarningScreen() {
 
   const rows: [string, string, boolean?][] = [[t('date'), formatDay(d.date, lang)]];
   if (d.matched_kwh !== null || d.deficit_kwh !== null) rows.push([t('energy'), `${kwh} kWh`]);
+  if (d.type === 'absorption_payment') rows.push([t('paidSlots'), fill(t('paidSlotsValue'), { n: d.slots })]);
   if (d.rank !== null) rows.push([t('rankLabel'), `${d.rank} / ${d.ranked_of ?? '–'}`]);
   if (d.type === 'absorption_payment' || d.type === 'discharge_rebate') {
     rows.push([t('scaling'), `${pct}%`], [t('budget'), rupees(d.period_budget_paise)]);

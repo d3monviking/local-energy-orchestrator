@@ -231,8 +231,30 @@ export function Fact({ label, value, style }: { label: string; value: string; st
 
 /** Which recorded day and moment the app is showing; tap to change. */
 export function ReplayBar() {
-  const { runId, at, lang, t } = useApp();
+  const { runId, at, lang, t, follow, following, shared } = useApp();
   const runLabel = RUN_LABELS[runId]?.[lang] ?? runId;
+  if (follow) {
+    // Following the shared clock: a live dot while it plays.
+    const status = !shared?.reachable ? t('sharedUnreachable') : !following ? t('sharedWaiting')
+      : shared.playing ? t('sharedPlaying') : t('sharedPaused');
+    const live = following && shared?.reachable && shared.playing;
+    return (
+      <View style={{ paddingHorizontal: space.l }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${t('followShared')}: ${runLabel}. ${status}. ${t('change')}`}
+          onPress={() => router.push('/settings')}
+          style={({ pressed }) => [styles.replay, pressed && { opacity: 0.85 }]}>
+          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: live ? colors.danger : colors.sub }} />
+          <View style={{ flex: 1 }}>
+            <T size={11} weight={700} color={colors.onSecondary} style={{ letterSpacing: 0.6 }} lines={1}>
+              {status.toUpperCase()}{following ? ` · ${runLabel}` : ''}
+            </T>
+            <T size={14} weight={600} lines={1}>{following && at ? formatIst(at, lang) : runLabel}</T>
+          </View>
+          <T size={13} weight={700} color={colors.primary}>{t('change')}</T>
+        </Pressable>
+      </View>
+    );
+  }
   return (
     <View style={{ paddingHorizontal: space.l }}>
       <Pressable accessibilityRole="button" accessibilityLabel={`${t('replay')}: ${runLabel}. ${t('change')}`}

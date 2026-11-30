@@ -116,3 +116,19 @@ def test_backup_shows_the_latest_current(api, db):
     assert b["limit_kw"] == 4.0 and b["current_a"] is None                                  # no reading yet
     b = get(api, f"/{hh}/home", "2026-04-27T14:20:00Z")["backup"]
     assert b["current_a"] == 9.8 and b["current_as_of"].startswith("2026-04-27T14:15")
+
+
+def test_solar_payments_show_as_one_line_per_day(api, db):
+    hh = "HH-127"
+    with db.cursor() as cur:
+        for kwh, paise in ((0.5, 20), (0.25, 0), (0.75, 30)):
+            cur.execute("""INSERT INTO ledger (run_id, household_id, date, entry_type, amount_paise, matched_kwh,
+                                               period_budget_paise, payout_scaling_factor, running_balance_paise)
+                           VALUES (%s,%s,'2026-04-27','absorption_payment',%s,%s,11571,0.08,0)""", (RUN, hh, paise, kwh))
+    db.commit()
+    e = get(api, f"/{hh}/earnings")
+    solar = [x for x in e["entries"] if x["type"] == "absorption_payment"]
+    assert len(solar) == 1 and solar[0]["amount_paise"] == 50 and solar[0]["slots"] == 2 and solar[0]["kwh"] == 1.25
+    assert e["by_type"]["absorption_payment"] == 50
+    d = get(api, f"/{hh}/earnings/{solar[0]['id']}")
+    assert d["id"] == solar[0]["id"] and d["amount_paise"] == 50 and d["slots"] == 2 and d["matched_kwh"] == 1.25

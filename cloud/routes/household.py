@@ -190,7 +190,8 @@ CONSENT_PURPOSES = ("meter_data_access", "dr_offers", "critical_premise_disclosu
 PROGRAMMES = ("pump_smart_plug", "ac_ir_blaster", "sms_offers")
 AUTO_EVENTS = {"AUTO-AC": "dr_auto_ac", "AUTO-PUMP": "dr_auto_shift"}   # ledger linked_event_id -> event kind
 EARNING_TYPES = ("dr_incentive", "absorption_payment", "discharge_rebate")
-POOL_TYPES = ("absorption_payment", "discharge_rebate")      # paid from the period budget, scaled to fit
+POOL_TYPES = ("absorption_payment", "discharge_rebate")
+GROUPED_TYPES = ("absorption_payment",)    # one ledger row per 15-min slot: shown per day      # paid from the period budget, scaled to fit
 AC_NOTICE = timedelta(hours=3)            # same as cloud/alerts.py
 AC_DEFAULT = timedelta(hours=2)
 PUMP_BLOCK = timedelta(hours=1)           # sim/loop.automated_dr runs a shifted pump for four 15-min slots
@@ -663,10 +664,21 @@ async def household_earnings(household_id: str, run_id: str, at: datetime | None
         by_type[r["type"]] = by_type.get(r["type"], 0) + amount
         if (r["date"].year, r["date"].month) == (month.year, month.month):
             this_month += amount
+        kwh = float(r["matched_kwh"]) if r["matched_kwh"] is not None else None
+        if r["type"] in GROUPED_TYPES:
+            # Settlement writes one of these per 15-minute slot: show the
+            # day as one line (id = its first slot; the detail sums the day).
+            day = next((e for e in reversed(entries) if e["type"] == r["type"] and e["date"] == r["date"].isoformat()), None)
+            if day is not None:
+                day["amount_paise"] += amount
+                day["kwh"] = (day["kwh"] or 0) + (kwh or 0)
+                day["slots"] += 1
+                continue
         entries.append({"id": r["id"], "date": r["date"].isoformat(), "type": r["type"], "programme": programme,
-                        "amount_paise": amount,
-                        "kwh": float(r["matched_kwh"]) if r["matched_kwh"] is not None else None,
-                        "event_id": r["linked_event_id"]})
+                        "amount_paise": amount, "kwh": kwh, "event_id": r["linked_event_id"],
+                        "slots": 1})
+    for e in entries:
+        e["kwh"] = _round(e["kwh"])
     out = {"total_paise": sum(by_type.values()), "this_month_paise": this_month, "by_type": by_type,
            "by_programme": by_programme, "entries": entries, "pool": pool}
     if backup_premise:
@@ -687,6 +699,18 @@ async def household_earning_detail(household_id: str, entry_id: int, run_id: str
         settled_at = datetime.combine(r["date"], datetime.min.time(), timezone.utc) + SETTLED_AFTER if r else None
         if r is None or settled_at > c.cutoff:
             raise HTTPException(404, "no settled entry with that id for this household and run")
+        slots = 1
+        if r["type"] in GROUPED_TYPES:
+            # The statement shows the day as one line under its first slot's id.
+            day = await conn.fetchrow(
+                """SELECT coalesce(min(id) FILTER (WHERE amount_paise > 0), min(id)) AS first_id, count(*) FILTER (WHERE amount_paise > 0) AS slots,
+                          sum(amount_paise)::bigint AS amount_paise,
+                          coalesce(sum(matched_kwh) FILTER (WHERE amount_paise > 0), sum(matched_kwh)) AS matched_kwh,
+                          (array_agg(running_balance_paise ORDER BY id DESC))[1] AS running_balance_paise
+                   FROM ledger WHERE run_id = $1 AND household_id = $2 AND date = $3 AND entry_type::text = $4""",
+                run_id, household_id, r["date"], r["type"])
+            r = dict(r) | {k: day[k] for k in ("amount_paise", "matched_kwh", "running_balance_paise")} | {"id": day["first_id"]}
+            slots = int(day["slots"])
         n_ranked = None
         if r["rank_snapshot"] is not None:
             n_ranked = await conn.fetchval("SELECT count(*) FROM ledger WHERE run_id = $1 AND date = $2 AND entry_type::text = $3",
@@ -705,7 +729,8 @@ async def household_earning_detail(household_id: str, entry_id: int, run_id: str
             "matched_kwh": _round(r["matched_kwh"]), "deficit_kwh": _round(r["deficit_kwh"]),
             "rank": r["rank_snapshot"], "ranked_of": n_ranked,
             "scaling_factor": float(r["payout_scaling_factor"]), "period_budget_paise": int(r["period_budget_paise"]),
-            "event_id": r["linked_event_id"], "offer": offer, "running_balance_paise": int(r["running_balance_paise"])}
+            "event_id": r["linked_event_id"], "offer": offer, "running_balance_paise": int(r["running_balance_paise"]),
+            "slots": slots}
 
 
 def _round(v, n: int = 3):
