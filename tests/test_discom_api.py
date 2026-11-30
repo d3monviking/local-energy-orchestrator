@@ -27,20 +27,38 @@ def _ts(minutes):
 
 @pytest.fixture(scope="module")
 def seeded():
+    """Seeds into its own database (leo_test), never the real one, so it runs
+    whether or not a built world is loaded. Only an unreachable Postgres skips."""
     psycopg2 = pytest.importorskip("psycopg2")
+    conn_args = dict(host=os.environ.get("POSTGRES_HOST", "localhost"), port=int(os.environ.get("POSTGRES_PORT", "5432")),
+                     user=os.environ.get("POSTGRES_USER", "leo"), password=os.environ.get("POSTGRES_PASSWORD", "leo"))
     try:
-        c = psycopg2.connect(
-            host=os.environ.get("POSTGRES_HOST", "localhost"), port=int(os.environ.get("POSTGRES_PORT", "5432")),
-            user=os.environ.get("POSTGRES_USER", "leo"), password=os.environ.get("POSTGRES_PASSWORD", "leo"),
-            dbname=os.environ.get("POSTGRES_DB", "leo"), connect_timeout=2)
+        admin = psycopg2.connect(dbname="postgres", connect_timeout=2, **conn_args)
     except psycopg2.OperationalError:
         pytest.skip("Postgres not reachable")
+    admin.autocommit = True
+    with admin.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_database WHERE datname = 'leo_test'")
+        fresh = cur.fetchone() is None
+        if fresh:
+            cur.execute("CREATE DATABASE leo_test")
+    admin.close()
+    c = psycopg2.connect(dbname="leo_test", **conn_args)
     from contracts.migrate import migrate
+    if fresh:
+        with c.cursor() as cur:
+            cur.execute(open("contracts/ddl.sql").read())
+        c.commit()
     migrate(c, verbose=False)
+    from cloud import db as cloud_db
+    saved = cloud_db.DB_DSN
+    cloud_db.DB_DSN = "postgresql://{user}:{password}@{host}:{port}/leo_test".format(**conn_args)
     with c.cursor() as cur:
-        cur.execute("SELECT count(*) FROM neighbourhood")
-        if cur.fetchone()[0]:
-            pytest.skip("a real world is loaded; this test seeds its own")
+        cur.execute("DELETE FROM household WHERE id LIKE 'zz-%'")
+        cur.execute("DELETE FROM bus WHERE id = 'zz-root'")
+        cur.execute("DELETE FROM neighbourhood WHERE id = 'zz'")
+        for r in (RUN, BASE):
+            drop_run(c, r)
         cur.execute("INSERT INTO neighbourhood (id,name,dt_id,centroid_lat,centroid_lon,transformer_kva) VALUES ('zz','zz','DT-ZZ',0,0,100)")
         cur.execute("INSERT INTO bus (id,neighbourhood_id,lat,lon,is_transformer) VALUES ('zz-root','zz',0,0,TRUE)")
         for h in H:
@@ -78,6 +96,7 @@ def seeded():
         cur.execute("DELETE FROM neighbourhood WHERE id = 'zz'")
     c.commit()
     c.close()
+    cloud_db.DB_DSN = saved
 
 
 @pytest.fixture(scope="module")
