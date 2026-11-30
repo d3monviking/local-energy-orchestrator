@@ -146,3 +146,22 @@ never reads or writes the cloud while a day is running.
 - **Buffer cap:** `GATEWAY_BUFFER_MAX_ROWS` (default 500,000). Past it, the oldest `sensor_reading` and
   `battery_telemetry` rows are shed (logged, counted in `/state` `cloud.rows_dropped_buffer_full`); events,
   dispatch, mode transitions and backup meters are never dropped.
+
+### Restart, clock skew and withdrawn plans (gateway)
+
+- **Restart mid-day:** after every clock tick, before it is acknowledged, the gateway saves a checkpoint to its
+  disk (controller state, the interval in progress, what the sensors last reported). A restarted gateway takes
+  the day back over from it (`GATEWAY_RESUME_MAX_AGE_H`, default 6 h) and reconnects to the inverters and meters
+  without commanding them; they kept running on their last setpoint and watchdog. It works with the cloud
+  unreachable. A message that arrived between the last tick and the crash is lost, so that interval's CT reading
+  falls back to the forecast. `POST /admin/simulate_restart` does this on demand; `/runs/stop` clears the checkpoint.
+- **Sensor clock skew:** an uplink or event stamped more than 20 minutes ahead of the gateway's own time (the last
+  clock tick) is rejected as `future_timestamp`. Without this, one far-future `batch_end` would make every later,
+  correct reading look stale and silence that sensor. The gateway's own time comes from the clock service; on a
+  real box that is its RTC/NTP.
+- **Plan withdrawn or rejected after the day started:** while the link is up the gateway re-checks every
+  `GATEWAY_PLAN_CHECK_S` (5 s) that the plan it is executing is still approved. If not, it stops: batteries are held
+  at 0 kW (a phase already on backup keeps its island), a `mode_transition` to `idle` with reason
+  "plan approval withdrawn" is recorded, and `/state` shows `halted`. If the plan is approved again it resumes
+  from the plan. Offline, it cannot know, so a day may only be started from cached data up to
+  `GATEWAY_CACHE_MAX_AGE_H` (48 h) old; an older cache is refused (503).

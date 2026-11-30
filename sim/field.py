@@ -152,6 +152,12 @@ class Field:
         r.raise_for_status()
         return {"cloud_rows_waiting": r.json()["rows_waiting"]}
 
+    def gateway_restart(self) -> dict:
+        """The gateway process dies and comes back (A7 demo): it must carry on from its checkpoint."""
+        r = requests.post(f"{self.gateway_url}/admin/simulate_restart", timeout=30)
+        r.raise_for_status()
+        return r.json()
+
     def gateway_stop(self) -> None:
         requests.post(f"{self.gateway_url}/runs/stop", timeout=30).raise_for_status()
 

@@ -127,8 +127,11 @@ class Ingestor:
             raise IngestError("unknown_device", str(eui))
         return msg, msg["object"], sensor
 
-    def uplink(self, topic: str, payload: bytes) -> Optional[Uplink]:
-        """Parsed uplink, or None for a duplicate. Raises IngestError."""
+    def uplink(self, topic: str, payload: bytes, not_after: Optional[datetime] = None) -> Optional[Uplink]:
+        """Parsed uplink, or None for a duplicate. Raises IngestError. `not_after` is the latest
+        plausible timestamp (the gateway's own time plus a margin): a sensor whose clock runs ahead
+        is rejected, since one far-future batch_end would otherwise make every later, correct
+        reading look stale and silence that sensor."""
         try:
             _, obj, s = self._envelope(topic, payload)
             batch_end = _ts(obj.get("batch_end"), "batch_end")
@@ -143,6 +146,8 @@ class Ingestor:
             kw = None if kw is None else _number(kw, *KW_PLAUSIBLE, "active_power_kw")
             if kw is not None and s.placement != "busbar":
                 raise IngestError("unexpected_field", "active_power_kw from a far-end sensor")
+            if not_after is not None and batch_end > not_after:
+                raise IngestError("future_timestamp", f"batch_end={batch_end.isoformat()} is ahead of the gateway's clock")
         except IngestError as exc:
             self.rejected[exc.reason] += 1
             raise
@@ -157,7 +162,7 @@ class Ingestor:
         self.accepted += 1
         return up
 
-    def event(self, topic: str, payload: bytes) -> PowerEvent:
+    def event(self, topic: str, payload: bytes, not_after: Optional[datetime] = None) -> PowerEvent:
         try:
             _, obj, s = self._envelope(topic, payload)
             kind = obj.get("event")
@@ -166,11 +171,22 @@ class Ingestor:
             ts = _ts(obj.get("ts"), "ts")
             lv = obj.get("last_voltage_v")
             lv = None if lv is None else _number(lv, *V_PLAUSIBLE, "last_voltage_v")
+            if not_after is not None and ts > not_after:
+                raise IngestError("future_timestamp", f"ts={ts.isoformat()} is ahead of the gateway's clock")
         except IngestError as exc:
             self.rejected[exc.reason] += 1
             raise
         self.accepted += 1
         return PowerEvent(s.id, s.phase, s.placement, kind, ts, lv)
+
+    def dynamic_state(self) -> dict:
+        """What changes as readings arrive (the rest is rebuilt from the registry): for a checkpoint."""
+        return {"latest": dict(self.latest), "last_good_v": dict(self.last_good_v), "last_seen": dict(self.last_seen),
+                "rejected": dict(self.rejected), "accepted": self.accepted}
+
+    def restore_state(self, st: dict) -> None:
+        self.latest, self.last_good_v, self.last_seen = dict(st["latest"]), dict(st["last_good_v"]), dict(st["last_seen"])
+        self.rejected, self.accepted = Counter(st["rejected"]), st["accepted"]
 
     def reset(self) -> None:
         """New run: forget readings from the previous one (time may go backwards)."""

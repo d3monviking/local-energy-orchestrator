@@ -32,6 +32,7 @@ import logging
 import os
 import queue
 import threading
+import time
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -78,6 +79,15 @@ INTERVAL = timedelta(minutes=15)
 # The gateway's own disk: everything it records waits here until the cloud
 # has it (gateway/store.py), so control never depends on the cloud link.
 BUFFER_PATH = os.environ.get("GATEWAY_BUFFER_PATH", "gateway_buffer.sqlite")
+# A day started from the cached plan (cloud unreachable) is refused if the cache is older than this: the
+# operator may have withdrawn the plan since, and an offline gateway cannot know.
+CACHE_MAX_AGE_H = float(os.environ.get("GATEWAY_CACHE_MAX_AGE_H", "48"))
+# A restarted gateway resumes the day from its checkpoint only if it is this fresh.
+RESUME_MAX_AGE_H = float(os.environ.get("GATEWAY_RESUME_MAX_AGE_H", "6"))
+# How often (wall seconds, link up) the gateway re-checks that the plan it is executing is still approved.
+PLAN_CHECK_S = float(os.environ.get("GATEWAY_PLAN_CHECK_S", "5"))
+# A sensor timestamp further ahead of the gateway's clock than this is rejected as clock skew.
+MAX_CLOCK_AHEAD = timedelta(minutes=20)
 
 
 def db_connect():
@@ -86,6 +96,16 @@ def db_connect():
         user=os.environ.get("POSTGRES_USER", "leo"), password=os.environ.get("POSTGRES_PASSWORD", "leo"),
         dbname=os.environ.get("POSTGRES_DB", "leo"), connect_timeout=3,
     )
+
+
+def plan_is_approved(conn, plan_run_id: str, plan_date: date_cls) -> bool:
+    """True if every interval of the plan is approved (the operator has neither withdrawn nor rejected it)."""
+    with conn.cursor() as cur:
+        cur.execute("""SELECT count(*), count(*) FILTER (WHERE approved_at IS NULL) FROM plan
+                       WHERE run_id = %s AND plan_date = %s""", (plan_run_id, plan_date))
+        total, unapproved = cur.fetchone()
+    conn.rollback()            # a read: do not leave a transaction open on a long-lived connection
+    return total > 0 and unapproved == 0
 
 
 def is_boundary(ts: datetime) -> bool:
@@ -118,6 +138,10 @@ class Run:
     islanded_in_interval: set = field(default_factory=set)
     meter_kwh: dict = field(default_factory=dict)      # household -> cumulative kWh at last read
     soc: dict = field(default_factory=dict)
+    plan_run_id: str = ""
+    start_key: str = ""                                # where the start-up bundle is cached (for resume)
+    halted: bool = False                               # the plan was withdrawn: hold the batteries at 0 kW
+    halt_reason: str = ""
     supply_clock: SupplyClock = field(default_factory=SupplyClock)   # newest report wins, per sensor
     transition_ts: set = field(default_factory=set)    # mode_transition has one row per (run, instant)
 
@@ -133,7 +157,8 @@ class Gateway:
         self.ticks_seen = 0
         self.last_error: Optional[str] = None
         self.buffer = Buffer(BUFFER_PATH, int(os.environ.get("GATEWAY_BUFFER_MAX_ROWS", "500000")))
-        self.uplink = Uplink(self.buffer, db_connect)
+        self.uplink = Uplink(self.buffer, db_connect, periodic=self._watch_plan, periodic_every_s=PLAN_CHECK_S)
+        self._watch_conn = None
         self._worker = threading.Thread(target=self._work, name="gateway-worker", daemon=True)
 
     # ---- plumbing ---------------------------------------------------------
@@ -141,6 +166,7 @@ class Gateway:
     def start(self) -> None:
         self._worker.start()
         self.uplink.start()
+        self.submit(self._resume)          # a gateway that restarted mid-day takes the day back over
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"leo-{GATEWAY_ID}")
         client.on_connect = self._on_connect
         client.on_disconnect = lambda *a, **k: setattr(self, "mqtt_connected", False)
@@ -253,18 +279,24 @@ class Gateway:
         from_cache = False
         try:
             bundle = self._fetch_start(run_id, plan_date, plan_run_id, forecast_run_id, control)
+            bundle["cached_at"] = time.time()
             self.buffer.put_cache(key, bundle)         # only an approved plan is ever cached
         except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
             bundle = self.buffer.get_cache(key)
             if bundle is None:
                 raise CloudUnavailable(f"cloud unreachable and run {run_id!r} was never cached here: {exc}")
+            age_h = (time.time() - bundle.get("cached_at", 0)) / 3600
+            if control and age_h > CACHE_MAX_AGE_H:
+                raise CloudUnavailable(f"cloud unreachable and the plan cached for {run_id!r} is {age_h:.0f} h old "
+                                       f"(limit {CACHE_MAX_AGE_H:.0f} h): it may have been withdrawn since")
             from_cache = True
             log.warning("cloud unreachable: starting run %s from the plan cached on this gateway", run_id)
         registry = bundle["registry"]
         self.ingestor = Ingestor(registry.sensors)
         day_start = datetime.combine(plan_date, datetime.min.time(), tzinfo=timezone.utc)
         run = Run(run_id=run_id, plan_date=plan_date, control=control, day_start=day_start,
-                  day_end=day_start + timedelta(days=1), registry=registry)
+                  day_end=day_start + timedelta(days=1), registry=registry,
+                  plan_run_id=plan_run_id or run_id, start_key=key)
         summary = {"run_id": run_id, "plan_date": plan_date.isoformat(), "control": control,
                    "started_from_cache": from_cache}
         if control:
@@ -285,6 +317,7 @@ class Gateway:
             summary.update({"approved_by": rows[0][4], "dvdp_pu_per_kw": dvdp,
                             "planned_discharge_kwh": {p: float(np.clip(run.plan_kw[p], 0, None).sum() * 0.25) for p in PHASES}})
         self.run = run
+        self._checkpoint(run)
         log.info("run %s started (%s, %s)", run_id, plan_date, "control" if control else "shadow")
         return summary
 
@@ -300,6 +333,7 @@ class Gateway:
                     log.warning("could not idle %s on stop: %s", p, exc)
             run.inverters.close()
             run.meters.close()
+        self.buffer.delete_cache("checkpoint")
         drained = self.uplink.drain(float(os.environ.get("GATEWAY_STOP_DRAIN_S", "30")))
         log.info("run %s stopped (%s)", run.run_id, "all rows delivered to the cloud" if drained
                  else f"{self.buffer.pending()} row(s) still waiting for the cloud link")
@@ -318,10 +352,15 @@ class Gateway:
 
     # ---- ingestion (C4) ---------------------------------------------------
 
+    def _not_after(self) -> Optional[datetime]:
+        """Latest plausible sensor timestamp: the gateway's own time (the last clock tick) plus a margin."""
+        run = self.run
+        return None if run is None or run.last_tick is None else run.last_tick + MAX_CLOCK_AHEAD
+
     def _on_uplink(self, topic: str, payload: bytes) -> None:
         if self.ingestor is None:
             return
-        up = self.ingestor.uplink(topic, payload)
+        up = self.ingestor.uplink(topic, payload, self._not_after())
         run = self.run
         if up is None or run is None:
             return
@@ -334,7 +373,7 @@ class Gateway:
     def _on_event(self, topic: str, payload: bytes) -> None:
         if self.ingestor is None:
             return
-        ev = self.ingestor.event(topic, payload)
+        ev = self.ingestor.event(topic, payload, self._not_after())
         run = self.run
         if run is None:
             return
@@ -371,6 +410,7 @@ class Gateway:
             self._control_tick(run, ts, seg_h)
         run.last_tick = ts
         self.uplink.wake.set()
+        self._checkpoint(run)       # before the ack: whatever the sim waits for is already safe on disk
         self._ack(run, ts)
 
     def _ack(self, run: Run, ts: datetime) -> None:
@@ -417,7 +457,7 @@ class Gateway:
             for p, d in decisions.items():
                 if d.mode != "backup":
                     try:
-                        run.inverters.command(p, d.setpoint_kw, WATCHDOG_S)
+                        run.inverters.command(p, 0.0 if run.halted else d.setpoint_kw, WATCHDOG_S)
                     except DeviceError as exc:
                         log.error("setpoint to %s failed: %s", p, exc)
                 run.pending[p] = (float(run.plan_kw[p][i]), d)
@@ -467,6 +507,98 @@ class Gateway:
                 except DeviceError as exc:
                     log.error("backup limit for %s failed: %s", h, exc)
 
+    # ---- resume after a restart -------------------------------------------
+
+    CHECKPOINT_FIELDS = ("run_id", "plan_date", "control", "plan_kw", "last_tick", "pending", "energy_kwh",
+                         "islanded_in_interval", "meter_kwh", "soc", "transition_ts", "supply_clock", "halted",
+                         "halt_reason", "plan_run_id", "start_key", "controller")
+
+    def _checkpoint(self, run: Run) -> None:
+        """Save what a restarted gateway needs to carry on this day: the controller's state and the
+        interval in progress. (The registry and plan are already in the start-up cache.) Never lets a
+        storage problem stop control."""
+        try:
+            state = {f: getattr(run, f) for f in self.CHECKPOINT_FIELDS}
+            state.update(ingestor=self.ingestor.dynamic_state(), saved_at=time.time())
+            self.buffer.put_cache("checkpoint", state)
+        except Exception:
+            log.exception("could not write the checkpoint")
+
+    def _resume(self) -> dict:
+        st = self.buffer.get_cache("checkpoint")
+        if st is None:
+            return {"resumed": False, "why": "no checkpoint"}
+        age_h = (time.time() - st["saved_at"]) / 3600
+        bundle = self.buffer.get_cache(st["start_key"])
+        if age_h > RESUME_MAX_AGE_H or bundle is None:
+            self.buffer.delete_cache("checkpoint")
+            return {"resumed": False, "why": f"checkpoint too old ({age_h:.1f} h)" if bundle else "start-up cache missing"}
+        day_start = datetime.combine(st["plan_date"], datetime.min.time(), tzinfo=timezone.utc)
+        run = Run(day_start=day_start, day_end=day_start + timedelta(days=1), registry=bundle["registry"],
+                  **{f: st[f] for f in self.CHECKPOINT_FIELDS})
+        if run.control:     # reconnect to the devices without touching their state: they kept running meanwhile
+            run.inverters = Inverters(INVERTER_HOST, INVERTER_PORT, run.registry.unit_by_phase)
+            run.meters = PremiseMeters(METER_HOST, METER_PORT, run.registry.meter_unit_by_household)
+        self.ingestor = Ingestor(run.registry.sensors)
+        self.ingestor.restore_state(st["ingestor"])
+        self.run = run
+        log.warning("gateway restarted: resumed run %s from its checkpoint (last tick %s)", run.run_id, run.last_tick)
+        return {"resumed": True, "run_id": run.run_id, "last_tick": run.last_tick.isoformat() if run.last_tick else None,
+                "mode": run.controller.mode.mode if run.controller else "shadow"}
+
+    def _simulate_restart(self) -> dict:
+        """Demo/test: the process dies and comes back. Everything in memory is thrown away; only what is on
+        the gateway's disk survives."""
+        old, self.run, self.ingestor = self.run, None, None
+        if old is not None and old.control:
+            for dev in (old.inverters, old.meters):
+                try:
+                    dev.close()
+                except Exception:
+                    pass
+        return self._resume()
+
+    # ---- the plan must stay approved --------------------------------------
+
+    def _watch_plan(self) -> None:
+        """Runs on the uplink thread while the link is up. The operator can withdraw or reject a plan after
+        the day has started; the gateway must then stop executing it, and carry on if it is approved again."""
+        run = self.run
+        if run is None or not run.control:
+            return
+        if self._watch_conn is None or self._watch_conn.closed:
+            self._watch_conn = db_connect()
+        try:
+            approved = plan_is_approved(self._watch_conn, run.plan_run_id, run.plan_date)
+        except Exception:
+            self._watch_conn = None
+            raise
+        if approved == run.halted:          # the plan's state changed since the gateway last looked
+            self.submit(self._set_halted, run.run_id, not approved)
+
+    def _set_halted(self, run_id: str, halted: bool) -> None:
+        run = self.run
+        if run is None or run.run_id != run_id or run.halted == halted:
+            return
+        run.halted = halted
+        run.halt_reason = "plan approval withdrawn" if halted else ""
+        ts = run.last_tick or run.day_start
+        while ts in run.transition_ts:
+            ts += timedelta(seconds=1)
+        run.transition_ts.add(ts)
+        live = run.controller.mode.mode
+        self._emit("mode_transition", run_id=run.run_id, ts=ts, from_mode=live if halted else "idle",
+                   to_mode="idle" if halted else live, owner="C7",
+                   reason="plan approval withdrawn: batteries held at 0 kW" if halted else "plan approved again: resuming the plan")
+        if halted:
+            for p in PHASES:     # stop now; a phase on backup keeps its island up
+                if p not in run.controller.islanded_phases():
+                    try:
+                        run.inverters.idle(p)
+                    except DeviceError as exc:
+                        log.error("could not idle %s: %s", p, exc)
+        log.warning("run %s: %s", run_id, "plan withdrawn, batteries held at 0 kW" if halted else "plan approved again")
+
     # ---- introspection ----------------------------------------------------
 
     def snapshot(self) -> dict:
@@ -479,6 +611,7 @@ class Gateway:
                 "last_tick": run.last_tick.isoformat() if run.last_tick else None,
                 "mode": run.controller.mode.mode if run.controller else "shadow",
                 "stale_supply_reports_ignored": run.supply_clock.stale,
+                "halted": run.halted, "halt_reason": run.halt_reason,
                 "soc": run.soc, "islanded": run.controller.islanded_phases() if run.controller else [],
             },
             "ingest": None if ing is None else {
@@ -567,6 +700,12 @@ def load_shedding_notice(req: LoadSheddingNotice) -> dict:
 
 class Link(BaseModel):
     up: bool
+
+
+@app.post("/admin/simulate_restart")
+def simulate_restart() -> dict:
+    """Demo/test: throw away the gateway's memory as a crash would, then bring it back from its checkpoint."""
+    return _call(gateway._simulate_restart)
 
 
 @app.post("/link")

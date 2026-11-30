@@ -124,6 +124,10 @@ class Buffer:
         with self._lock:
             self._c.execute("INSERT OR REPLACE INTO cache (key, value) VALUES (?,?)", (key, pickle.dumps(obj)))
 
+    def delete_cache(self, key: str) -> None:
+        with self._lock:
+            self._c.execute("DELETE FROM cache WHERE key = ?", (key,))
+
     def get_cache(self, key: str):
         with self._lock:
             r = self._c.execute("SELECT value FROM cache WHERE key = ?", (key,)).fetchone()
@@ -182,9 +186,11 @@ class Uplink(threading.Thread):
     """Moves the outbox to the cloud in the background. The control loop
     never waits for it and never touches the cloud database itself."""
 
-    def __init__(self, buf: Buffer, connect) -> None:
+    def __init__(self, buf: Buffer, connect, periodic=None, periodic_every_s: float = 5.0) -> None:
         super().__init__(name="gateway-uplink", daemon=True)
         self.buf, self.connect = buf, connect
+        self.periodic, self.periodic_every_s = periodic, periodic_every_s   # e.g. "is the plan still approved?"
+        self._periodic_at = 0.0
         self.link_up = True                      # False simulates a cut link (demo / tests)
         self.wake = threading.Event()
         self._halt = threading.Event()
@@ -209,6 +215,12 @@ class Uplink(threading.Thread):
             self.wake.wait(1.0)
             self.wake.clear()
             self.try_once()
+            if self.periodic and self.link_up and time.monotonic() - self._periodic_at >= self.periodic_every_s:
+                self._periodic_at = time.monotonic()
+                try:
+                    self.periodic()
+                except Exception as exc:   # cloud unreachable: nothing to check against, carry on
+                    log.debug("periodic cloud check skipped: %s", exc)
 
     def try_once(self) -> None:
         if not self.link_up or self.buf.pending() == 0 or time.monotonic() < self._retry_at:

@@ -288,6 +288,10 @@ def run_day(
                 link_state = "restored"
                 print(f"  {run_id}: link restored at {start}; the gateway had {held['cloud_rows_waiting']} row(s) queued "
                       f"for {link_cut[1] - link_cut[0]}", flush=True)
+        if link_cut is not None and start == link_cut[0] + (link_cut[1] - link_cut[0]) / 2 // INTERVAL * INTERVAL:
+            # mid-outage the gateway process also dies and restarts: it must resume from its own disk, with no cloud
+            res = devices.gateway_restart()
+            print(f"  {run_id}: gateway restarted at {start} with the cloud still unreachable: {res}", flush=True)
         loads = household_load_full_kw.loc[ts].to_dict() if ts in household_load_full_kw.index else {}
 
         for phase in PHASES:
