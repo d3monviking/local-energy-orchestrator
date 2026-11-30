@@ -52,20 +52,37 @@ async def recommendations_for_run(run_id: str) -> list[dict]:
     """The DISCOM action queue (§8.5) and the operator's residual-gap
     view both read this — same rows, different surface."""
     async with db.pool().acquire() as conn:
-        rows = await conn.fetch(
-            """SELECT rec_id, dt_id, phase, window_start, window_end, issue, severity,
-                      residual_gap_kw, local_actions, recommended_action, evidence, status, status_changed_at
-               FROM recommendation WHERE run_id = $1 ORDER BY window_start""",
-            run_id,
-        )
+        return await _recommendations(conn, run_id)
+
+
+async def _recommendations(conn, run_id: str) -> list[dict]:
+    rows = await conn.fetch(
+        """SELECT r.rec_id, r.dt_id, r.phase, r.window_start, r.window_end, r.issue, r.severity,
+                  r.residual_gap_kw, r.local_actions, r.recommended_action, r.evidence, r.status, r.status_changed_at,
+                  r.raised_at, r.updated_at, d.status AS push_status, d.attempts AS push_attempts,
+                  d.last_error AS push_error, d.delivered_at AS push_delivered_at
+           FROM recommendation r
+           LEFT JOIN LATERAL (SELECT status, attempts, last_error, delivered_at FROM webhook_delivery w
+                              WHERE w.channel = 'discom' AND w.subject = r.rec_id AND w.run_id = r.run_id
+                              ORDER BY w.id DESC LIMIT 1) d ON TRUE
+           WHERE r.run_id = $1 ORDER BY r.window_start""",
+        run_id,
+    )
     return [
         {
             "rec_id": r["rec_id"], "dt_id": r["dt_id"], "phase": r["phase"],
             "window": [r["window_start"].isoformat(), r["window_end"].isoformat()],
             "issue": r["issue"], "severity": r["severity"], "residual_gap_kw": r["residual_gap_kw"],
-            "local_actions": json.loads(r["local_actions"]), "recommended_action": r["recommended_action"],
-            "evidence": json.loads(r["evidence"]), "status": r["status"],
+            "local_actions": _j(r["local_actions"]) if not isinstance(r["local_actions"], str) else json.loads(r["local_actions"]),
+            "recommended_action": r["recommended_action"],
+            "evidence": json.loads(r["evidence"]) if isinstance(r["evidence"], str) else r["evidence"], "status": r["status"],
             "status_changed_at": r["status_changed_at"].isoformat() if r["status_changed_at"] else None,
+            "raised_at": r["raised_at"].isoformat() if r["raised_at"] else None,
+            "updated_at": r["updated_at"].isoformat() if r["updated_at"] else None,
+            # the push to the DISCOM's own system (None: nothing is configured to be pushed, or it predates the queue)
+            "push": None if r["push_status"] is None else {
+                "status": r["push_status"], "attempts": r["push_attempts"], "last_error": r["push_error"],
+                "delivered_at": r["push_delivered_at"].isoformat() if r["push_delivered_at"] else None},
         }
         for r in rows
     ]
@@ -88,12 +105,14 @@ async def advance_recommendation(run_id: str, rec_id: str) -> dict:
         next_status = RECOMMENDATION_NEXT_STATUS.get(row["status"])
         if next_status is None:
             raise HTTPException(400, f"recommendation {rec_id!r} is already {row['status']!r}")
-        await conn.execute(
-            "UPDATE recommendation SET status = $3, status_changed_at = now() WHERE run_id = $1 AND rec_id = $2",
-            run_id, rec_id, next_status,
-        )
-    recs = await recommendations_for_run(run_id)
-    webhook.notify("recommendation.status_changed", run_id, next(r for r in recs if r["rec_id"] == rec_id))
+        async with conn.transaction():
+            await conn.execute(
+                "UPDATE recommendation SET status = $3, status_changed_at = now() WHERE run_id = $1 AND rec_id = $2",
+                run_id, rec_id, next_status,
+            )
+            recs = await _recommendations(conn, run_id)
+            await webhook.enqueue_recommendation_async(conn, "recommendation.status_changed", run_id,
+                                                       next(r for r in recs if r["rec_id"] == rec_id))
     return {"rec_id": rec_id, "status": next_status}
 
 

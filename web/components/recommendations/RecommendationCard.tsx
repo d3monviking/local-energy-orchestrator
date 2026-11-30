@@ -23,7 +23,37 @@ export type Recommendation = {
   evidence: Record<string, unknown>;
   status: "open" | "acknowledged" | "dispatched" | "resolved";
   status_changed_at: string | null;
+  raised_at?: string | null;
+  updated_at?: string | null;
+  /** The push to the DISCOM's own system; null when none is configured. */
+  push?: { status: "pending" | "delivered" | "failed"; attempts: number; last_error: string | null; delivered_at: string | null } | null;
 };
+
+const IST = (iso: string) => new Date(iso).toLocaleString("en-IN", { hour12: false, timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** Why the DISCOM is being told, and how early. */
+function provenance(rec: Recommendation): { basis: string; lead: string | null } {
+  const ev = rec.evidence as { basis?: string; ongoing?: boolean; confirmed_by_measurement?: unknown };
+  const basis =
+    ev.basis === "predicted"
+      ? ev.confirmed_by_measurement ? "Predicted at plan approval, since confirmed by the sensors" : "Predicted at plan approval, before it happens"
+      : ev.basis === "event" ? (ev.ongoing ? "Outage in progress" : "Outage, power restored")
+      : ev.basis === "measured" ? "Seen by the sensors" : "Recorded run";
+  if (!rec.raised_at) return { basis, lead: null };
+  const ahead = (new Date(rec.window[0]).getTime() - new Date(rec.raised_at).getTime()) / 60000;
+  const lead = ahead > 1
+    ? `raised ${IST(rec.raised_at)} IST, ${ahead >= 120 ? `${Math.round(ahead / 60)} h` : `${Math.round(ahead)} min`} before the window opens`
+    : `raised ${IST(rec.raised_at)} IST`;
+  return { basis, lead };
+}
+
+function PushStatus({ push }: { push: NonNullable<Recommendation["push"]> }) {
+  const text = push.status === "delivered" ? "Sent to your system"
+    : push.status === "failed" ? "Could not be sent to your system (gave up)"
+    : push.attempts > 0 ? `Sending to your system, retrying (attempt ${push.attempts + 1})` : "Queued to send to your system";
+  const colour = push.status === "delivered" ? "var(--leo-ok)" : push.status === "failed" ? "var(--leo-bad)" : "var(--leo-warn)";
+  return <span className="text-xs" style={{ color: colour }} title={push.last_error ?? undefined}>{text}</span>;
+}
 
 const SEVERITY_COLOR: Record<Recommendation["severity"], string> = {
   low: "var(--leo-ok)",
@@ -94,6 +124,16 @@ export default function RecommendationCard({
             {new Date(rec.window[0]).toLocaleString("en-IN", { hour12: false })} –{" "}
             {new Date(rec.window[1]).toLocaleString("en-IN", { hour12: false })}
           </p>
+          {(() => {
+            const p = provenance(rec);
+            return (
+              <p className="text-xs mt-1">
+                <span className="rounded-full bg-[var(--leo-panel-raised)] px-2 py-0.5">{p.basis}</span>
+                {p.lead && <span className="ml-2 text-[var(--leo-text-dim)]">{p.lead}</span>}
+              </p>
+            );
+          })()}
+          {rec.push && <p className="mt-1"><PushStatus push={rec.push} /></p>}
         </div>
 
         <div className="text-right shrink-0">

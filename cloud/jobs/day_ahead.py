@@ -17,7 +17,7 @@ from datetime import date as date_cls, timedelta
 
 import pandas as pd
 
-from cloud.day_ahead_store import draft_plan, persist_forecast
+from cloud.day_ahead_store import draft_plan, persist_forecast, persist_residual
 from gateway.forecast.run import run_day_ahead_plan
 
 log = logging.getLogger("leo.day_ahead")
@@ -82,6 +82,7 @@ def run_day_ahead(conn, plan_date: date_cls, now: pd.Timestamp, world) -> dict |
         gross_load_history_by_phase=world.gross_history, static_features_by_phase=world.static_features,
         holidays_set=world.holidays_set, festivals_set=set(), initial_soc_frac=soc0, artifacts=artifacts)
     persist_forecast(conn, run_id, artifacts, nb["dt_id"])
+    persist_residual(conn, run_id, artifacts)
     draft_plan(conn, run_id, plan_date, plans, drafted_at=now)
     log.info("planned %s: draft written (batteries expected at %.0f%% when the day starts)", run_id, 100 * soc0)
     return {"run_id": run_id, "plan_date": plan_date.isoformat(), "initial_soc": soc0, "phases": sorted(plans)}

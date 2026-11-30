@@ -41,22 +41,38 @@ Served by `cloud/routes/discom.py`. Consumed by the DISCOM dashboard; read-only 
 
 Tests: `tests/test_discom_api.py`.
 
-## Recommendation webhook (A5)
+## When the DISCOM is told, and how it is not lost (A5, live escalation)
 
-Set `LEO_WEBHOOK_URL` on the cloud service to push recommendation changes to the DISCOM's own system
-(email gateway, ticketing, chat hook). Unset, nothing is sent. Optional `LEO_WEBHOOK_SECRET` signs the body.
+A recommendation reaches the DISCOM at three moments (`cloud/escalation.py`, run by `cloud/scheduler.py`); every one is stored on
+the dashboard first, and the push to the DISCOM's own system is the second channel:
 
-`POST <url>`, `Content-Type: application/json`:
+| moment | `evidence.basis` | what |
+|---|---|---|
+| plan approved (about 23:30 IST the evening before) | `predicted` | the day-ahead model run again with the planned battery dispatch applied: any voltage still out of limits for an hour or more, raised hours ahead. DR is not counted. `plan_residual` holds the rows |
+| an unplanned grid loss is recorded by the gateway | `event` | the scope-and-crew card, raised at once (`evidence.ongoing: true`), updated once when power returns. A planned cut (load shedding) is the DISCOM's own and is not escalated |
+| the far-end sensors read voltage out of limits for an hour | `measured` | if a `predicted` card already covers it, that card is updated (`evidence.confirmed_by_measurement`) instead of a second one |
+
+Recommendations now also carry `raised_at` (when LEO raised it, in the clock the system runs on) and `updated_at`, and
+`push` (`{status: pending|delivered|failed, attempts, last_error, delivered_at}`, `null` if no push is configured). `/export` keeps the
+schema's shape unchanged.
+
+### Push to the DISCOM's system
+
+Set `LEO_WEBHOOK_URL` (and optionally `LEO_WEBHOOK_SECRET`). Unset, nothing is queued. `POST <url>`, `Content-Type: application/json`:
 
 ```json
-{"event": "recommendation.created" | "recommendation.status_changed",
- "run_id": "outage", "sent_at": "2026-...Z",
- "recommendation": { ...same fields as GET /api/recommendations/{run}/export... }}
+{"event": "recommendation.created" | "recommendation.updated" | "recommendation.status_changed",
+ "run_id": "live-2026-04-27", "recommendation": { ...same fields as GET /api/recommendations/{run}/export... },
+ "delivery_id": 41, "attempt": 3, "sent_at": "2026-04-26T18:00:00+00:00"}
 ```
 
-- `recommendation.created` is sent when `cloud.recommendations.write_recommendations` inserts a new row;
-  `recommendation.status_changed` when `POST /api/recommendations/{run}/{rec}/advance` moves it on.
-- Signature (if a secret is set): header `X-LEO-Signature: sha256=<hex HMAC-SHA256 of the raw body>`.
-- Delivery runs in the background, 4 attempts with 1, 2, 4 s backoff (`LEO_WEBHOOK_BACKOFF_S` scales it); a
-  failure is logged and never blocks or fails the change. At-least-once: receivers should dedupe on
-  `(run_id, rec_id, status)`.
+* **Durable:** the message is a row in `webhook_delivery`, written in the same transaction as the recommendation (or the status
+  change). A crash or restart cannot lose it, and nothing is announced that was not stored.
+* **Retried:** a failure backs off 30 s, 1 min, 2 min ... capped at 1 h, for `LEO_WEBHOOK_GIVE_UP_H` hours (default 72). After that
+  the row is `failed` (kept, visible on the card), not deleted. Delivery is run by the scheduler every second.
+* **In order:** one message per recommendation is in flight at a time; a later change waits for an earlier one still retrying.
+* **At least once:** a repeat is possible (an answer lost after a successful send). Every message has a stable `Idempotency-Key`
+  header (and `delivery_id`, which only grows); drop a key you have seen, and ignore a `delivery_id` older than the newest you hold.
+* **Signed** with `LEO_WEBHOOK_SECRET`: `X-LEO-Signature: sha256=<hex HMAC-SHA256 of the raw body>`.
+* **Changes of window while a problem continues are not pushed**; a change of severity, an outage ending or a prediction being
+  confirmed is.

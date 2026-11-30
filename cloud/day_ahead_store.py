@@ -37,6 +37,21 @@ def draft_plan(conn, run_id: str, plan_date: date_cls, plans: dict, drafted_at: 
     cur.close()
 
 
+def persist_residual(conn, run_id: str, artifacts: dict) -> None:
+    """What the planned battery dispatch leaves out of limits (gateway/forecast/run.py: residual_after_plan)."""
+    from psycopg2.extras import execute_values
+
+    rows = artifacts.get("residual") or []
+    if not rows:
+        return
+    cur = conn.cursor()
+    cur.execute("DELETE FROM plan_residual WHERE run_id = %s", (run_id,))
+    execute_values(cur, "INSERT INTO plan_residual (run_id, ts_end, phase, min_v, max_v, violation) VALUES %s", [
+        (run_id, r["ts_end"].to_pydatetime(), r["phase"], r["min_v"], r["max_v"], r["violation"]) for r in rows])
+    conn.commit()
+    cur.close()
+
+
 def persist_forecast(conn, run_id: str, artifacts: dict, dt_id: str) -> None:
     """Write what the day-ahead plan was based on (§9.5's C5/C6 outputs):
     P10/P50/P90 net load per phase with its weather inputs -> `forecast`;

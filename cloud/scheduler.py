@@ -10,6 +10,9 @@ Every second it looks at the time and does what is due:
               for the operator's click and exists for demos and soak tests; in a real deployment leave it off, a
               human approves, and an unapproved day simply runs idle.
   alerts      every few seconds: turn the gateway's events into household alerts (cloud/alerts.py, deduplicated).
+  escalate    every few seconds: tell the DISCOM what it needs to know (cloud/escalation.py): what the approved plan leaves
+              out of limits, an unplanned outage the moment it is recorded, voltage the sensors read out of limits for an hour.
+  deliver     every second: send what the webhook queue holds, with retries (cloud/webhook.py).
 
 The next day is the one whose plan is due: (now + 10 h).date(), so 19:30 IST the evening before up to the end of
 that day, which also catches a plan that was missed.
@@ -27,7 +30,7 @@ import pandas as pd
 import psycopg2
 import requests
 
-from cloud import alerts
+from cloud import alerts, escalation, webhook
 from cloud.jobs.day_ahead import has_plan, run_day_ahead, run_id_for
 from cloud.timesource import make_time_source
 
@@ -38,6 +41,7 @@ API_URL = os.environ.get("LEO_API_URL", "http://localhost:8030")
 AUTO_APPROVE = os.environ.get("LEO_AUTO_APPROVE", "0") == "1"
 RETRY_S = float(os.environ.get("LEO_JOB_RETRY_S", "120"))
 ALERTS_EVERY_S = float(os.environ.get("LEO_ALERTS_EVERY_S", "10"))
+ESCALATE_EVERY_S = float(os.environ.get("LEO_ESCALATE_EVERY_S", "5"))
 WORLD = os.environ.get("LEO_WORLD", "sim.world_inputs:WorldInputs")
 APPROVE_FROM_UTC_HOUR = 18          # 23:30 IST
 
@@ -75,6 +79,7 @@ class Scheduler:
         self._conn = None
         self._failed_at: dict[str, float] = {}
         self._alerts_at = 0.0
+        self._escalate_at = 0.0
 
     def _connection(self):
         if self._conn is None or self._conn.closed:
@@ -131,10 +136,49 @@ class Scheduler:
                     except Exception:
                         conn.rollback()
                         log.exception("alert job failed for %s", rid)
+            if time.monotonic() - self._escalate_at >= ESCALATE_EVERY_S:
+                self._escalate_at = time.monotonic()
+                did += self._escalate(conn, now, day)
+            try:
+                sent = webhook.deliver_due(conn)
+                if sent["delivered"] or sent["failed"]:
+                    did.append(f"webhook: {sent['delivered']} delivered, {sent['failed']} given up on")
+            except Exception:
+                conn.rollback()
+                log.exception("webhook delivery pass failed")
         except psycopg2.Error:
             self._conn = None                       # the database went away: reconnect at the next look
             raise
         return did
+
+    def _escalate(self, conn, now: pd.Timestamp, day) -> list[str]:
+        """The DISCOM's side of the live day. Each piece is independent: one failing must not stop the others."""
+        did = []
+        t = now.to_pydatetime()
+        runs = {rid: self._exists(conn, rid) for rid in (run_id_for(day - timedelta(days=1)), run_id_for(now.date()), run_id_for(day))}
+        for rid in dict.fromkeys(runs):
+            if not runs[rid]:
+                continue
+            for name, fn, scope in (("predicted", escalation.escalate_predicted, None), ("outage", escalation.escalate_outages, "live"),
+                                    ("measured", escalation.escalate_measured, "live")):
+                if scope and rid == run_id_for(day) and now.date() < day:
+                    continue                          # nothing has happened yet on a day that has not started
+                try:
+                    for what, outcome in fn(conn, rid, t):
+                        if outcome in ("created", "updated"):
+                            did.append(f"escalated to the DISCOM ({name}, {outcome}): {what} in {rid}")
+                except Exception:
+                    conn.rollback()
+                    log.exception("%s escalation failed for %s", name, rid)
+        return did
+
+    @staticmethod
+    def _exists(conn, run_id: str) -> bool:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM run WHERE run_id = %s", (run_id,))
+            found = cur.fetchone() is not None
+        conn.rollback()
+        return found
 
     def run_forever(self) -> None:
         log.info("scheduler up: time=%s, auto-approve=%s", os.environ.get("LEO_TIME", "mqtt"), AUTO_APPROVE)

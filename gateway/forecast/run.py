@@ -46,7 +46,7 @@ import pandas as pd
 from gateway.forecast.load_model import LoadModel, build_features, FEATURE_COLUMNS
 from gateway.forecast.pv_model import unit_pv_output_kw
 from gateway.network_model import (
-    build_pandapower_net, update_household_loads, run_power_flow, detect_violations,
+    PHASE_LETTER, build_pandapower_net, update_household_loads, run_power_flow, detect_violations,
     compute_phase_limits, linear_phase_limits, get_bus_index,
 )
 from gateway.orchestrator.planner_rules import IntervalForecast
@@ -55,6 +55,31 @@ from gateway.orchestrator.planner_shave import plan_day
 SOC_MIN, SOC_MAX, EFFICIENCY = 0.15, 0.90, 0.92
 
 PHASES = ["R", "Y", "B"]
+
+
+def residual_after_plan(net, feeder, root_idx, loads_log: list[dict], target_ts, plans: dict, v_limit_pct: float) -> list[dict]:
+    """The feeder model run again with the plan's battery setpoints applied: per phase and interval, the lowest and
+    highest bus voltage that would remain. This is what the battery cannot fix, and so what the DISCOM should hear about
+    (DR may close some of it; it is not counted here)."""
+    import pandapower as pp
+
+    setpoints = {p: [iv["setpoint_kw"] for iv in plans[p]["intervals"]] for p in plans}
+    sgen = pp.create_asymmetric_sgen(net, bus=root_idx, p_a_mw=0.0, p_b_mw=0.0, p_c_mw=0.0)
+    rows: list[dict] = []
+    try:
+        for i, ts in enumerate(target_ts):
+            update_household_loads(net, feeder, loads_log[i])
+            for p, letter in PHASE_LETTER.items():
+                net.asymmetric_sgen.at[sgen, f"p_{letter}_mw"] = setpoints[p][i] / 1000.0     # + discharge = generation
+            run_power_flow(net)
+            v = detect_violations(net, v_limit_pct)
+            for p in PHASES:
+                pv = v[v["phase"] == p]
+                rows.append({"ts_end": ts, "phase": p, "min_v": float(pv["voltage_v"].min()),
+                             "max_v": float(pv["voltage_v"].max()), "violation": bool(pv["violation"].any())})
+    finally:
+        net.asymmetric_sgen.drop(sgen, inplace=True)
+    return rows
 
 
 @dataclass
@@ -191,6 +216,7 @@ def run_day_ahead_plan(
     bus_id_by_hhid = dict(zip(feeder.household["id"], feeder.household["bus_id"]))
 
     intervals_by_phase = {p: [] for p in PHASES}
+    loads_log: list[dict] = []
     battery_by_phase = {b["phase"]: b for b in battery_blocks}
     root_idx = get_bus_index(net, feeder.root)
     dvdp_by_phase: dict[str, float] = {}
@@ -219,6 +245,8 @@ def run_day_ahead_plan(
                 loads_by_bus[bus_id_by_hhid[hh_id]] = phase_gross_kw * share - hh_pv
 
         update_household_loads(net, feeder, loads_by_bus)
+        if artifacts is not None:
+            loads_log.append(dict(loads_by_bus))
         run_power_flow(net)
         violations = detect_violations(net, v_limit_pct)
         if artifacts is not None:
@@ -288,7 +316,8 @@ def run_day_ahead_plan(
             "status": "draft", "approved_by": None, "approved_at": None,
         }
     if artifacts is not None:
-        artifacts.update({"run_time": run_time, "predicted": predicted_rows, "intervals": interval_rows})
+        artifacts.update({"run_time": run_time, "predicted": predicted_rows, "intervals": interval_rows,
+                          "residual": residual_after_plan(net, feeder, root_idx, loads_log, target_ts, plans, v_limit_pct)})
     return plans
 
 

@@ -154,7 +154,7 @@ def _receiver():
     class H(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
-            got.append((body, self.headers.get("X-LEO-Signature")))
+            got.append((body, self.headers.get("X-LEO-Signature"), self.headers.get("Idempotency-Key")))
             self.send_response(204)
             self.end_headers()
 
@@ -166,36 +166,47 @@ def _receiver():
     return srv, got
 
 
-def test_recommendation_webhook_on_status_change(api, monkeypatch):
-    """A5: advancing a recommendation POSTs it, signed, to LEO_WEBHOOK_URL; a dead
-    receiver never blocks the change; with no URL nothing is sent."""
+def test_recommendation_webhook_on_status_change(api, seeded, monkeypatch):
+    """Advancing a recommendation queues a message in the same transaction; the worker delivers it, signed and keyed;
+    a dead receiver never blocks or fails the change (the message waits for a retry); with no URL nothing is queued."""
     import hashlib
     import hmac
+    from cloud import webhook
     base = api.replace("/discom", "")
     srv, got = _receiver()
     monkeypatch.setenv("LEO_WEBHOOK_URL", f"http://127.0.0.1:{srv.server_port}/hook")
     monkeypatch.setenv("LEO_WEBHOOK_SECRET", "s3cret")
     r = requests.post(f"{base}/recommendations/{RUN}/R-2026-04-27-001/advance")
     assert r.status_code == 200 and r.json()["status"] == "acknowledged"
-    for _ in range(50):
-        if got:
-            break
-        time.sleep(0.05)
-    body, sig = got[0]
+    recs = requests.get(f"{base}/recommendations/{RUN}").json()
+    assert recs[0]["push"]["status"] == "pending"                              # queued, not yet sent
+    assert webhook.deliver_due(seeded) == {"delivered": 1, "retry": 0, "failed": 0}
+    body, sig, key = got[0]
     msg = json.loads(body)
-    assert msg["event"] == "recommendation.status_changed" and msg["run_id"] == RUN
+    assert msg["event"] == "recommendation.status_changed" and msg["run_id"] == RUN and msg["attempt"] == 1
     assert msg["recommendation"]["rec_id"] == "R-2026-04-27-001" and msg["recommendation"]["status"] == "acknowledged"
     assert set(msg["recommendation"]) == {"rec_id", "dt_id", "phase", "window", "issue", "severity", "residual_gap_kw",
                                           "local_actions", "recommended_action", "evidence", "status"}
     assert sig == "sha256=" + hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
+    assert key.startswith(f"rec:{RUN}:R-2026-04-27-001:recommendation.status_changed")
+    recs = requests.get(f"{base}/recommendations/{RUN}").json()
+    assert recs[0]["push"]["status"] == "delivered" and recs[0]["push"]["delivered_at"]
     srv.shutdown()
 
-    # receiver is gone: the advance still succeeds (delivery retries in the background)
-    monkeypatch.setenv("LEO_WEBHOOK_BACKOFF_S", "0.01")
+    # the receiver is gone: the advance still succeeds, the message waits
     r = requests.post(f"{base}/recommendations/{RUN}/R-2026-04-27-001/advance")
     assert r.status_code == 200 and r.json()["status"] == "dispatched"
+    assert webhook.deliver_due(seeded) == {"delivered": 0, "retry": 1, "failed": 0}
+    recs = requests.get(f"{base}/recommendations/{RUN}").json()
+    assert recs[0]["push"]["status"] == "pending" and recs[0]["push"]["attempts"] == 1 and recs[0]["push"]["last_error"]
 
-    # no URL: nothing sent
-    from cloud import webhook
+    # no URL: nothing is queued
     monkeypatch.delenv("LEO_WEBHOOK_URL")
-    assert webhook.notify("recommendation.created", RUN, {}) is None
+    with seeded.cursor() as cur:
+        cur.execute("SELECT count(*) FROM webhook_delivery WHERE run_id = %s", (RUN,))
+        before = cur.fetchone()[0]
+    assert webhook.enqueue(seeded.cursor(), "discom", "x", RUN, "R", "k", {}) is False
+    with seeded.cursor() as cur:
+        cur.execute("DELETE FROM webhook_delivery WHERE run_id = %s", (RUN,))
+    seeded.commit()
+    assert before == 2
