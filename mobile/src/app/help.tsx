@@ -21,7 +21,7 @@ const ALERTS: [LucideIcon, StringKey, StringKey][] = [
 ];
 
 const FAQ: [StringKey, StringKey][] = [
-  ['faqPenaltyQ', 'faqPenaltyA'], ['faqMeasureQ', 'faqMeasureA'], ['faqWhenPaidQ', 'faqWhenPaidA'],
+  ['faqPenaltyQ', 'faqPenaltyA'], ['faqMeasureQ', 'faqMeasureA'], ['faqWhenPaidQ', 'faqWhenPaidA'], ['faqPoolQ', 'faqPoolA'],
   ['faqZeroQ', 'faqZeroA'], ['faqCutQ', 'faqCutA'], ['faqDataQ', 'faqDataA'],
 ];
 

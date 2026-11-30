@@ -715,6 +715,11 @@ async def household_earning_detail(household_id: str, entry_id: int, run_id: str
         if r["rank_snapshot"] is not None:
             n_ranked = await conn.fetchval("SELECT count(*) FROM ledger WHERE run_id = $1 AND date = $2 AND entry_type::text = $3",
                                            run_id, r["date"], r["type"])
+        pool_kwh = None
+        if r["type"] == "discharge_rebate":
+            # The rebate shares out the battery's discharge that day, as settlement counts it.
+            pool_kwh = await conn.fetchval("SELECT coalesce(sum(setpoint_kw) FILTER (WHERE setpoint_kw > 0), 0) * 0.25 "
+                                           "FROM dispatch WHERE run_id = $1", run_id)
         offer = None
         if r["type"] == "dr_incentive" and r["linked_event_id"] not in AUTO_EVENTS:
             o = next((o for o in await _sms_offers(conn, c) if o["event_id"] == r["linked_event_id"]), None)
@@ -730,7 +735,7 @@ async def household_earning_detail(household_id: str, entry_id: int, run_id: str
             "rank": r["rank_snapshot"], "ranked_of": n_ranked,
             "scaling_factor": float(r["payout_scaling_factor"]), "period_budget_paise": int(r["period_budget_paise"]),
             "event_id": r["linked_event_id"], "offer": offer, "running_balance_paise": int(r["running_balance_paise"]),
-            "slots": slots}
+            "slots": slots, "battery_discharge_kwh": _round(pool_kwh, 1)}
 
 
 def _round(v, n: int = 3):
