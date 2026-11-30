@@ -124,6 +124,15 @@ def test_alerts_are_dispatched_only_for_runs_that_exist(scheduler, conn):
     assert scheduler.alerted == [RUN]                        # only the run that exists (yesterday's does not)
 
 
+def test_household_alerts_are_off_the_escalation_path(scheduler, conn):
+    """Texting a hundred homes is slow; telling the DISCOM must not wait for it (run_forever sends alerts on their own thread)."""
+    scheduler.step(P(26, 14))
+    scheduler.step(P(27, 5), with_alerts=False)
+    assert scheduler.alerted == []                           # the step that escalates does not send household alerts
+    scheduler.step(P(27, 5))
+    assert scheduler.alerted == [RUN]                        # ... the alert pass does
+
+
 # ---- a live day's approval is stamped with the real time -----------------------------------
 
 @pytest.fixture

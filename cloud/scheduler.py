@@ -24,6 +24,7 @@ from __future__ import annotations
 import importlib
 import logging
 import os
+import threading
 import time
 from datetime import timedelta
 
@@ -94,8 +95,10 @@ class Scheduler:
     def _throttled(self, key: str) -> bool:
         return time.monotonic() - self._failed_at.get(key, -1e9) < RETRY_S
 
-    def step(self, now: pd.Timestamp) -> list[str]:
-        """Do whatever is due at `now`. Returns what it did, for the log and the tests."""
+    def step(self, now: pd.Timestamp, with_alerts: bool = True) -> list[str]:
+        """Do whatever is due at `now`. Returns what it did, for the log and the tests. `with_alerts=False`: the household
+        alerts are being sent by their own thread (run_forever does this: texting a hundred homes takes long enough to hold
+        up, for a minute, the one thing that must not wait, telling the DISCOM)."""
         did = []
         conn = self._connection()
         try:
@@ -122,21 +125,8 @@ class Scheduler:
                     except Exception:
                         self._failed_at["approve"] = time.monotonic()
                         log.exception("auto-approve of %s failed", run_id)
-            if time.monotonic() - self._alerts_at >= ALERTS_EVERY_S:
-                self._alerts_at = time.monotonic()
-                for rid in (run_id_for(day - timedelta(days=1)), run_id_for(now.date())):
-                    try:
-                        with conn.cursor() as cur:
-                            cur.execute("SELECT 1 FROM run WHERE run_id = %s", (rid,))
-                            exists = cur.fetchone() is not None
-                        conn.rollback()
-                        if exists:
-                            n = alerts.dispatch_alerts(conn, rid)
-                            if n:
-                                did.append(f"{n} alert message(s) for {rid}")
-                    except Exception:
-                        conn.rollback()
-                        log.exception("alert job failed for %s", rid)
+            if with_alerts:
+                did += self.alert_pass(conn, now, day)
             if time.monotonic() - self._escalate_at >= ESCALATE_EVERY_S:
                 self._escalate_at = time.monotonic()
                 did += self._escalate(conn, now, day)
@@ -156,6 +146,39 @@ class Scheduler:
             self._conn = None                       # the database went away: reconnect at the next look
             raise
         return did
+
+    def alert_pass(self, conn, now: pd.Timestamp, day) -> list[str]:
+        """Turn the gateway's events into household alerts (cloud/alerts.py; deduplicated, so safe to repeat)."""
+        did = []
+        if time.monotonic() - self._alerts_at < ALERTS_EVERY_S:
+            return did
+        self._alerts_at = time.monotonic()
+        for rid in (run_id_for(day - timedelta(days=1)), run_id_for(now.date())):
+            try:
+                if self._exists(conn, rid):
+                    n = alerts.dispatch_alerts(conn, rid)
+                    if n:
+                        did.append(f"{n} alert message(s) for {rid}")
+            except Exception:
+                conn.rollback()
+                log.exception("alert job failed for %s", rid)
+        return did
+
+    def _alerts_loop(self) -> None:
+        """Household alerts, on a connection and a thread of their own."""
+        conn = None
+        while True:
+            try:
+                now = self.time.now()
+                if now is not None:
+                    if conn is None or conn.closed:
+                        conn = self.connect()
+                    for line in self.alert_pass(conn, now, due_day(now)):
+                        log.info("%s (time %s)", line, now.isoformat())
+            except Exception:
+                conn = None
+                log.exception("alerts thread step failed")
+            time.sleep(1.0)
 
     def _escalate(self, conn, now: pd.Timestamp, day) -> list[str]:
         """The DISCOM's side of the live day. Each piece is independent: one failing must not stop the others."""
@@ -188,11 +211,12 @@ class Scheduler:
 
     def run_forever(self) -> None:
         log.info("scheduler up: time=%s, auto-approve=%s", os.environ.get("LEO_TIME", "mqtt"), AUTO_APPROVE)
+        threading.Thread(target=self._alerts_loop, name="alerts", daemon=True).start()
         while True:
             now = self.time.now()
             if now is not None:
                 try:
-                    for line in self.step(now):
+                    for line in self.step(now, with_alerts=False):
                         log.info("%s (time %s)", line, now.isoformat())
                 except Exception:
                     log.exception("scheduler step failed")

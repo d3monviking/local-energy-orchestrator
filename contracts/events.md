@@ -186,7 +186,24 @@ Each row below was tested by actually causing the fault (live stack, or unit tes
 | Clock ticks missing for hours | The gap is recorded as a gap (no dispatch row); it is never booked as one long interval of the last reading |
 | Late, duplicated or out-of-order sensor reports | Newest timestamp wins; a sensor clock ahead of the gateway's is rejected |
 | Plan withdrawn or rejected after the day began | Batteries held at 0 kW within ~5 s of the link being up; resumes if approved again; a cut-off gateway cannot know and says so |
+| Radio sensors silent (their power, a storm) while the grid fails | The inverters' own wired grid-present reading detects the outage and its end (twice in a row alone, at once with a sensor agreeing); `grid_loss.detected_by` lists `INV-<phase>` |
+| A DISCOM planned cut posted while the gateway's link is cut | The gateway pulls it when the link returns, raises its reserve, confirms it to the cloud; a cancellation stands the reserve down. A cut spanning midnight is carried into the next day without telling households twice |
+| The gateway goes silent | The cloud raises an alarm after `LEO_GATEWAY_SILENT_S` (180 s) with what was last known, shows it in the operator console and sends it to `LEO_OPS_WEBHOOK_URL`; cleared when it reports again |
+| The system clock steps backwards past the running day (a box booted with a stale time), or the broker replays old clock ticks | The gateway drops that day and starts the one the clock now says; ticks are subscribed at QoS 0 so a down gateway is not handed hours of old ones, while sensor messages (QoS 1) are held for it |
 
 Known limits: a message that reaches the broker but not the gateway before it crashes is delivered again on return only
 if it was QoS 1; a sensor battery that dies, a stuck inverter that accepts commands but does not act, and a gateway
 whose own clock is wrong are not covered.
+
+### Load-shedding notices pulled from the cloud (gateway side)
+
+`shedding_notice` (migration 004) holds the DISCOM's planned cuts. Every `GATEWAY_PLAN_CHECK_S` while its link is up the gateway
+reads those for its transformer that end in the future and that it has not yet dealt with in this run, applies each
+(`announce_load_shedding`, `quiet` if the cloud already shows an earlier day's run acknowledged it), and writes `notice_ack` to its
+outbox (an idempotent `UPDATE ... acked_at`). A cancelled notice is stood down once (`notice_cancel_ack`). The direct
+`POST /notices/load_shedding` on the gateway still exists for the demo's recording script.
+
+### Heartbeat
+
+Every `GATEWAY_HEARTBEAT_S` (60 s) the gateway upserts `gateway_heartbeat` directly (not through the outbox: only the latest matters).
+`cloud/ops.py` measures silence on the database's own clock.

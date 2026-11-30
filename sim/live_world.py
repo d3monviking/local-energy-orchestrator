@@ -116,7 +116,7 @@ def main() -> None:
             wait_for(lambda: plan_state(run_id)[0] > 0 and plan_state(run_id)[0] == plan_state(run_id)[1],
                      f"an approved plan for {run_id}", args.wait_s)
         nxt = run_id_for(day + timedelta(days=1))
-        outages, dark, o_start = (), None, None
+        outages, dark, o_start, held = (), None, None, []
         if args.outage_ist and k == 0:
             hhmm, minutes = args.outage_ist.split(",")
             h, m = (int(x) for x in hhmm.split(":"))
@@ -131,7 +131,8 @@ def main() -> None:
             """Real time gives the cloud hours for its jobs; the simulated clock gives it seconds. Hold the world at 14:15
             until tomorrow's plan is drafted and at 18:15 until it is approved, as hours would have; and a moment after a
             scripted outage begins, until the DISCOM's card for it exists (it should while the outage is still going)."""
-            if o_start is not None and t == o_start + pd.Timedelta(minutes=15):
+            if o_start is not None and not held and t >= o_start + pd.Timedelta(minutes=15):
+                held.append(t)
                 wait_for(lambda: outage_card(run_id), f"an outage card for {run_id}", args.wait_s)
                 print(f"  the DISCOM has been told about the outage at {t} (15 min in), while it is still going.", flush=True)
             if last:
