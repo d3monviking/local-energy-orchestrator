@@ -449,6 +449,11 @@ class Gateway:
         """One tick of time, from the clock service or the gateway's own clock."""
         if AUTO_DAY and CLOCK == "mqtt":
             self._auto_day(ts)          # no system clock thread in this mode: the ticks are the only time there is
+        self._process_tick(ts)
+        if AUTO_DAY and CLOCK == "mqtt":
+            self._auto_day(ts)          # that may have been a day's closing tick: the next day starts on it, not 15 min later
+
+    def _process_tick(self, ts: datetime) -> None:
         self.ticks_seen += 1
         run = self.run
         if run is None or not (run.day_start <= ts <= run.day_end):
@@ -605,23 +610,33 @@ class Gateway:
         try:
             today = now.date()
             run = self.run
-            if run is not None and run.plan_date < today and now >= run.day_end + timedelta(seconds=TICK_GRACE_S):
-                self._stop_run(drain=False)         # yesterday's closing tick was queued before this job; do not wait for the cloud
+            closed = run is not None and run.last_tick is not None and run.last_tick >= run.day_end
+            if run is not None and run.plan_date < today and (
+                    closed or now >= run.day_end + timedelta(seconds=2 * TICK_GRACE_S)):
+                self._stop_run(drain=False)         # its closing tick has been processed (or never will be); do not wait for the cloud
                 run = None
             if run is not None and run.plan_date > today:
                 return
             if run is None or (not run.control and run.plan_date == today):
-                if self._last_day_try is None or (now - self._last_day_try).total_seconds() >= AUTO_DAY_RETRY_S:
+                if self._waited(self._last_day_try, now, AUTO_DAY_RETRY_S):
                     self._last_day_try = now
                     self._start_live_day(today, now, upgrade=run is not None)
-            if now.hour >= PREFETCH_FROM_UTC_HOUR and (
-                    self._last_prefetch is None or (now - self._last_prefetch).total_seconds() >= 600):
+            if now.hour >= PREFETCH_FROM_UTC_HOUR and self._waited(self._last_prefetch, now, 600):
                 self._last_prefetch = now
                 self._prefetch(today + timedelta(days=1))
         except Exception:
             log.exception("automatic day handling failed")
         finally:
             self._auto_day_busy = False
+
+    @staticmethod
+    def _waited(last: Optional[datetime], now: datetime, seconds: float) -> bool:
+        """Has `seconds` of the clock's time passed since `last`? Time that went backwards (a stepped system clock, a
+        simulation restarting its day) counts as having waited: a retry must never stay blocked behind a later time."""
+        if last is None:
+            return True
+        elapsed = (now - last).total_seconds()
+        return elapsed < 0 or elapsed >= seconds
 
     def _start_live_day(self, today: date_cls, now: datetime, upgrade: bool = False) -> None:
         run_id = f"live-{today.isoformat()}"
@@ -635,7 +650,7 @@ class Gateway:
             out = self._start_run(run_id, today, run_id, run_id, True, require_run=False)
             log.info("live day %s started under control, plan approved by %s", run_id, out.get("approved_by"))
             if now - day_start < timedelta(minutes=15):
-                self._handle_tick(day_start)       # the day's first interval still gets its decision
+                self._process_tick(day_start)      # the day's first interval still gets its decision
             return
         except (PlanNotApproved, LookupError) as exc:
             reason = f"no approved plan ({exc})"

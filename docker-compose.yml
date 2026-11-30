@@ -72,6 +72,12 @@ services:
       METER_HOST: mock-modbus-meters
       METER_PORT: "5021"
       GATEWAY_BUFFER_PATH: /data/buffer.sqlite   # the gateway's own disk: it survives a restart (A7)
+      # Time and days (docs/live_mode.md). Defaults are the demo: the clock service drives time and the recording
+      # script starts each day. For the live code path add GATEWAY_AUTO_DAY: "1" (the gateway starts its own days), and on a
+      # real box GATEWAY_CLOCK: "system" (the gateway keeps time itself).
+      # GATEWAY_CLOCK: mqtt
+      # GATEWAY_AUTO_DAY: "0"
+      # GATEWAY_POLICY: hybrid    # plan | resolve | hybrid: how the battery relates to the approved plan
     volumes:
       - gwdata:/data
     depends_on: [postgres, mosquitto, mock-modbus, mock-modbus-meters, clock]

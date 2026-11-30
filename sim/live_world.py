@@ -95,9 +95,23 @@ def main() -> None:
         else:
             wait_for(lambda: plan_state(run_id)[0] > 0 and plan_state(run_id)[0] == plan_state(run_id)[1],
                      f"an approved plan for {run_id}", args.wait_s)
+        nxt = run_id_for(day + timedelta(days=1))
+
+        def pace(t: pd.Timestamp, day=day, nxt=nxt, last=(k == args.days - 1)) -> None:
+            """Real time gives the cloud hours for its jobs; the simulated clock gives it seconds. Hold the world
+            at 14:15 until tomorrow's plan is drafted and at 18:15 until it is approved, as hours would have."""
+            if last:
+                return
+            if t == pd.Timestamp(day, tz="UTC") + pd.Timedelta(hours=14, minutes=15):
+                wait_for(lambda: plan_state(nxt)[0] > 0, f"a draft plan for {nxt}", args.wait_s)
+            elif t == pd.Timestamp(day, tz="UTC") + pd.Timedelta(hours=18, minutes=15):
+                wait_for(lambda: plan_state(nxt)[0] > 0 and plan_state(nxt)[0] == plan_state(nxt)[1],
+                         f"approval of {nxt}", args.wait_s)
+
         print(f"\nplaying {day} as {run_id}: the gateway starts the day itself on the first tick", flush=True)
         run_day(conn, run_id, True, day, scenario, feeder, net, net_load, true_load, None, {}, devices,
-                np.random.default_rng(scenario["sim"]["seed"] + 100), live_driven=True, fresh_packs=(k == 0))
+                np.random.default_rng(scenario["sim"]["seed"] + 100), live_driven=True, fresh_packs=(k == 0),
+                on_interval=pace)
         print(f"{run_id} played", flush=True)
 
 

@@ -192,6 +192,7 @@ def run_day(
     link_cut: tuple[pd.Timestamp, pd.Timestamp] | None = None,
     live_driven: bool = False,
     fresh_packs: bool = True,
+    on_interval=None,
 ) -> dict:
     """One simulated day, with every LEO decision made by the edge gateway.
 
@@ -267,6 +268,8 @@ def run_day(
     link_state = "up"
     for i, ts in enumerate(target_ts):
         start = ts - INTERVAL
+        if on_interval is not None:
+            on_interval(start)             # live_world uses this to let the cloud's jobs finish, as hours of real time would
         # A7 demo: the gateway's link to the cloud database is cut for a stretch of the day.
         # The sim itself still writes the world's rows; only the gateway's uplink is affected.
         if link_cut is not None:

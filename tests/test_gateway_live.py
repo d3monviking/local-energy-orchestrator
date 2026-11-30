@@ -110,7 +110,7 @@ def live(gw, monkeypatch):
 
     monkeypatch.setattr(gw, "_start_run", fake_start)
     gw.ticks = []
-    monkeypatch.setattr(gw, "_handle_tick", gw.ticks.append)
+    monkeypatch.setattr(gw, "_process_tick", gw.ticks.append)
     gw.stopped = []
     monkeypatch.setattr(gw, "_stop_run", lambda drain=True: (gw.stopped.append(drain), setattr(gw, "run", None)))
     return gw, calls, outcome
@@ -162,7 +162,20 @@ def test_in_mqtt_mode_the_clock_services_ticks_start_the_day(gw, monkeypatch):
     seen = []
     monkeypatch.setattr(gw, "_auto_day", seen.append)
     gw._handle_tick(U(0, 15))
-    assert seen == [U(0, 15)]
+    assert seen == [U(0, 15), U(0, 15)]               # before it (to start a day) and after it (a closing tick rolls over)
+
+
+def test_a_retry_is_not_blocked_by_time_that_went_backwards(live, monkeypatch):
+    gw, calls, outcome = live
+    monkeypatch.setattr(svc, "AUTO_DAY_RETRY_S", 60.0)
+    outcome["control"] = False
+    gw._auto_day(U(0, 0, 10, d=28))                       # a shadow day starts at a later time ...
+    n = len(calls)
+    gw._auto_day(U(0, 0, 20, d=28))
+    assert len(calls) == n                                # ... a retry 10 s later is too soon, as it should be
+    gw.run = None
+    gw._auto_day(U(14, 0, 0, d=26))                       # but the clock is now two days earlier (simulation reset, clock step)
+    assert len(calls) > n
 
 
 def test_a_day_that_cannot_start_at_all_keeps_trying_without_raising(live):
@@ -181,11 +194,22 @@ def test_the_day_rolls_over_after_its_closing_tick_without_waiting_for_the_cloud
     gw._auto_day(U(23, 59, 50))
     assert calls == [] and gw.stopped == []                                         # not yet
     gw._auto_day(U(0, 0, 20, d=28))
-    assert gw.stopped == [] and calls == []                                         # inside the closing tick's wait
-    gw._auto_day(U(0, 0, 31, d=28))
+    assert gw.stopped == [] and calls == []                                         # its closing tick has not been processed yet
+    gw.run.last_tick = U(0, 0, d=28)                                                # ... now it has
+    gw._auto_day(U(0, 0, 20, d=28))
     assert gw.stopped == [False]                                                    # stopped without draining
     assert calls[0][0] == "live-2026-04-28" and gw.run.plan_date == date(2026, 4, 28)
-    assert gw.ticks[-1] == U(0, 0, d=28)
+    assert gw.ticks[-1] == U(0, 0, d=28)                                            # the new day's first interval is not lost
+
+
+def test_a_day_whose_closing_tick_never_comes_is_still_rolled_over(live):
+    gw, calls, _ = live
+    gw._auto_day(U(0, 0, 40))
+    calls.clear()
+    gw._auto_day(U(0, 0, 50, d=28))
+    assert gw.stopped == []                                                         # not yet: a tick may still be on its way
+    gw._auto_day(U(0, 1, 5, d=28))
+    assert gw.stopped == [False] and calls[0][0] == "live-2026-04-28"
 
 
 def test_tomorrows_plan_is_fetched_and_cached_once_it_is_approved(live, monkeypatch):
