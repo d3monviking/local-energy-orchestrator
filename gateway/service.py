@@ -48,7 +48,7 @@ from pydantic import BaseModel
 
 from gateway.controller import PHASES, Controller, TickOutput
 from gateway.devices import DeviceError, Inverters, PremiseMeters
-from gateway.ingest import IngestError, Ingestor
+from gateway.ingest import IngestError, Ingestor, SupplyClock
 from gateway.registry import Registry, load_registry
 from gateway.store import Buffer, Uplink
 
@@ -118,6 +118,7 @@ class Run:
     islanded_in_interval: set = field(default_factory=set)
     meter_kwh: dict = field(default_factory=dict)      # household -> cumulative kWh at last read
     soc: dict = field(default_factory=dict)
+    supply_clock: SupplyClock = field(default_factory=SupplyClock)   # newest report wins, per sensor
     transition_ts: set = field(default_factory=set)    # mode_transition has one row per (run, instant)
 
 
@@ -131,7 +132,7 @@ class Gateway:
         self.mqtt_connected = False
         self.ticks_seen = 0
         self.last_error: Optional[str] = None
-        self.buffer = Buffer(BUFFER_PATH)
+        self.buffer = Buffer(BUFFER_PATH, int(os.environ.get("GATEWAY_BUFFER_MAX_ROWS", "500000")))
         self.uplink = Uplink(self.buffer, db_connect)
         self._worker = threading.Thread(target=self._work, name="gateway-worker", daemon=True)
 
@@ -324,7 +325,7 @@ class Gateway:
         run = self.run
         if up is None or run is None:
             return
-        if run.controller is not None:
+        if run.controller is not None and run.supply_clock.accept(up.sensor_id, up.batch_end):
             run.controller.set_supply(up.sensor_id, up.supply_present)
         if run.day_start <= up.batch_end <= run.day_end:
             self._emit("sensor_reading", run_id=run.run_id, sensor_id=up.sensor_id, ts_end=up.batch_end,
@@ -337,8 +338,12 @@ class Gateway:
         run = self.run
         if run is None:
             return
+        # a late event is still recorded (it happened) but must not undo newer state
         if run.controller is not None:
-            run.controller.set_supply(ev.sensor_id, ev.kind == "power_restore")
+            if run.supply_clock.accept(ev.sensor_id, ev.ts):
+                run.controller.set_supply(ev.sensor_id, ev.kind == "power_restore")
+            else:
+                log.warning("ignoring stale %s from %s stamped %s", ev.kind, ev.sensor_id, ev.ts)
         if ev.kind == "power_fail" and run.day_start <= ev.ts <= run.day_end:
             self._emit("event", run_id=run.run_id, ts=ev.ts, kind="power_fail", scope=f"phase:{ev.phase}", source="sensor",
                        payload=json.dumps({"sensor_id": ev.sensor_id, "placement": ev.placement,
@@ -473,6 +478,7 @@ class Gateway:
                 "run_id": run.run_id, "plan_date": run.plan_date.isoformat(), "control": run.control,
                 "last_tick": run.last_tick.isoformat() if run.last_tick else None,
                 "mode": run.controller.mode.mode if run.controller else "shadow",
+                "stale_supply_reports_ignored": run.supply_clock.stale,
                 "soc": run.soc, "islanded": run.controller.islanded_phases() if run.controller else [],
             },
             "ingest": None if ing is None else {
@@ -485,6 +491,7 @@ class Gateway:
                 "link_up": self.uplink.link_up, "reachable": self.uplink.connected(),
                 "rows_waiting": self.buffer.pending(), "oldest_waiting_s": self.buffer.oldest_age_s(),
                 "rows_delivered": self.uplink.delivered, "rows_rejected": self.buffer.dead_count(),
+                "rows_dropped_buffer_full": self.buffer.dropped, "buffer_limit_rows": self.buffer.max_rows,
                 "last_error": self.uplink.last_error,
             },
             "last_error": self.last_error,

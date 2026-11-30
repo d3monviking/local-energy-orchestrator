@@ -138,3 +138,11 @@ never reads or writes the cloud while a day is running.
   `offline` with the link cut 18:00–21:30 IST; its dispatch is identical to `normal`.
 - **Stopping a run** waits up to `GATEWAY_STOP_DRAIN_S` (30 s) for the queue to empty; with the link still
   down it returns `cloud_rows_pending` and delivery continues when the link returns.
+- **Late and out-of-order reports (gateway):** for "is the supply present", the newest timestamp wins per
+  sensor (`gateway/ingest.py: SupplyClock`). A `power_fail`, `power_restore` or uplink older than what the gateway
+  already holds for that sensor is still recorded, but does not change the controller's view. `GET /state`
+  shows `stale_supply_reports_ignored`. Readings older than or equal to the last accepted one are dropped
+  (`duplicate_or_stale`).
+- **Buffer cap:** `GATEWAY_BUFFER_MAX_ROWS` (default 500,000). Past it, the oldest `sensor_reading` and
+  `battery_telemetry` rows are shed (logged, counted in `/state` `cloud.rows_dropped_buffer_full`); events,
+  dispatch, mode transitions and backup meters are never dropped.

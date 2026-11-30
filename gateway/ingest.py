@@ -25,6 +25,29 @@ V_PLAUSIBLE = (0.0, 400.0)       # V phase-to-neutral; anything outside is a bro
 KW_PLAUSIBLE = (-500.0, 500.0)   # busbar CT on a 100 kVA DT
 
 
+class SupplyClock:
+    """Newest timestamp wins, per sensor, for 'is the supply present'.
+
+    Uplinks and power-fail / power-restore events can arrive late, twice or
+    out of order. A stale report must never overwrite what a newer one said:
+    a power_fail from 19:40 that turns up after the 21:10 restore would
+    otherwise leave the gateway believing the phase is still dead. `accept`
+    says whether a report stamped `ts` may change the state; equal
+    timestamps are accepted (an uplink and an event at the same instant)."""
+
+    def __init__(self) -> None:
+        self._at: dict[str, datetime] = {}
+        self.stale = 0
+
+    def accept(self, sensor_id: str, ts: datetime) -> bool:
+        last = self._at.get(sensor_id)
+        if last is not None and ts < last:
+            self.stale += 1
+            return False
+        self._at[sensor_id] = ts
+        return True
+
+
 class IngestError(ValueError):
     def __init__(self, reason: str, detail: str = ""):
         super().__init__(f"{reason}: {detail}" if detail else reason)

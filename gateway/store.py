@@ -52,7 +52,13 @@ INSERT_SQL = {
 
 
 class Buffer:
-    def __init__(self, path: str) -> None:
+    # high-volume telemetry that may be shed, oldest first, if a very long outage fills the disk;
+    # events, dispatch, mode changes and backup meters are never dropped
+    SHEDDABLE = ("sensor_reading", "battery_telemetry")
+
+    def __init__(self, path: str, max_rows: int = 500_000) -> None:
+        self.max_rows, self.dropped = max_rows, 0
+        self._adds = 0
         self._lock = threading.Lock()
         self._c = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._c.execute("PRAGMA journal_mode=WAL")
@@ -68,6 +74,22 @@ class Buffer:
         with self._lock:
             self._c.execute("INSERT INTO outbox (tbl, row, created) VALUES (?,?,?)",
                             (tbl, json.dumps(row, default=_iso), time.time()))
+            self._adds += 1
+            if self._adds % 500 == 0:
+                self._shed()
+
+    def _shed(self) -> None:
+        """Over the cap: drop the oldest telemetry down to 90% of it. Called with the lock held."""
+        n = self._c.execute("SELECT count(*) FROM outbox").fetchone()[0]
+        if n <= self.max_rows:
+            return
+        over = n - int(self.max_rows * 0.9)
+        marks = ",".join("?" * len(self.SHEDDABLE))
+        cur = self._c.execute(f"DELETE FROM outbox WHERE seq IN (SELECT seq FROM outbox WHERE tbl IN ({marks}) "
+                              f"ORDER BY seq LIMIT ?)", (*self.SHEDDABLE, over))
+        self.dropped += cur.rowcount
+        log.error("gateway buffer over %d rows: dropped %d oldest telemetry rows (%d dropped in all)",
+                  self.max_rows, cur.rowcount, self.dropped)
 
     def pending(self) -> int:
         with self._lock:
