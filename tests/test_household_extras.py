@@ -132,3 +132,16 @@ def test_solar_payments_show_as_one_line_per_day(api, db):
     assert e["by_type"]["absorption_payment"] == 50
     d = get(api, f"/{hh}/earnings/{solar[0]['id']}")
     assert d["id"] == solar[0]["id"] and d["amount_paise"] == 50 and d["slots"] == 2 and d["matched_kwh"] == 1.25
+
+
+def test_battery_rebate_detail_names_the_pool(api, db):
+    hh = "HH-013"
+    with db.cursor() as cur:
+        cur.execute("""INSERT INTO ledger (run_id, household_id, date, entry_type, amount_paise, matched_kwh, deficit_kwh,
+                                           rank_snapshot, period_budget_paise, payout_scaling_factor, running_balance_paise)
+                       VALUES (%s,%s,'2026-04-27','discharge_rebate',40,2.0,9.0,3,11571,0.08,40) RETURNING id""", (RUN, hh))
+        entry_id = cur.fetchone()[0]
+    db.commit()
+    d = get(api, f"/{hh}/earnings/{entry_id}")
+    # the fixture's dispatch discharges 12 kW for one 15-minute step
+    assert d["basis"] == "battery_rebate" and d["battery_discharge_kwh"] == 3.0 and d["rank"] == 3

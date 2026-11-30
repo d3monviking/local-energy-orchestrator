@@ -148,6 +148,8 @@ export type EarningDetail = {
   offer: { event_id: string; level_rs: number; window_start: string; window_end: string; verified_kwh: number | null } | null;
   running_balance_paise: number;
   slots: number;
+  /** Battery rebates: what the community battery discharged that day (the pool shared out). */
+  battery_discharge_kwh: number | null;
 };
 
 export type Community = {
