@@ -68,6 +68,9 @@ services:
       INVERTER_PORT: "5020"
       METER_HOST: mock-modbus-meters
       METER_PORT: "5021"
+      GATEWAY_BUFFER_PATH: /data/buffer.sqlite   # the gateway's own disk: it survives a restart (A7)
+    volumes:
+      - gwdata:/data
     depends_on: [postgres, mosquitto, mock-modbus, mock-modbus-meters, clock]
 
   cloud:
@@ -84,3 +87,4 @@ services:
 
 volumes:
   pgdata:
+  gwdata:

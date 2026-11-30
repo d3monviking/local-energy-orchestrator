@@ -110,3 +110,31 @@ Scopes: `upstream` / `all` → everyone, `phase:X` → that phase, `local:<bus>`
 - Any other text is only stored on the message.
 
 Kannada replies (ಹೌದು, ಇಲ್ಲ / ಬೇಡ, ನಿಲ್ಲಿಸಿ) count as YES, NO and STOP. The mock's `POST /messages/{id}/reply` takes an optional simulated `at`, as `/send` takes `sent_at`.
+
+---
+
+## Gateway offline operation (A7)
+
+The gateway controls the batteries without the cloud. Everything it records (sensor readings, battery
+telemetry, dispatch, premise meters, mode transitions, events) is written first to a local SQLite file
+(`gateway/store.py`, path `GATEWAY_BUFFER_PATH`) and copied to the cloud database by a separate thread. Control
+never reads or writes the cloud while a day is running.
+
+- **Delivery:** in order, oldest first, in batches; a batch is deleted locally only after the cloud has committed
+  it. At-least-once, and every insert skips a row the cloud already has (events are matched on their content),
+  so retries never duplicate. A row the cloud rejects for good (a constraint) is parked in the `dead` table
+  and does not hold up the rest.
+- **Row timing:** rows reach the cloud late after an outage, but they carry their original timestamps, so
+  every `ts` / `ts_end` is the time the thing happened. The cloud's own `event.id` reflects arrival order,
+  so always order events by `ts`.
+- **Starting a day offline:** the registry, the approved plan and its forecast are cached on the gateway
+  each time a day starts with the link up. A gateway that restarts during an outage starts the day from that
+  cache (`started_from_cache: true`). A day it never saw with the link up cannot start (503). Only an
+  approved plan is ever cached.
+- **`GET /state` → `cloud`:** `link_up`, `reachable`, `rows_waiting`, `oldest_waiting_s`, `rows_delivered`,
+  `rows_rejected`, `last_error`.
+- **`POST /link {"up": false|true}`:** demo and test switch that simulates a cut link; a real outage
+  (Postgres or network down) behaves the same. `python -m sim.loop --offline` records the peak day as run
+  `offline` with the link cut 18:00–21:30 IST; its dispatch is identical to `normal`.
+- **Stopping a run** waits up to `GATEWAY_STOP_DRAIN_S` (30 s) for the queue to empty; with the link still
+  down it returns `cloud_rows_pending` and delivery continues when the link returns.

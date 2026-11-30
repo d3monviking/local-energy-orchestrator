@@ -4,7 +4,6 @@ small seeded run (a LEO day and its no-LEO twin). Skips without a database (CI).
 Needs the schema, not a built world."""
 
 import json
-import os
 import socket
 import threading
 import time
@@ -12,7 +11,7 @@ import time
 import pytest
 import requests
 
-from tests.conftest import drop_run
+from tests.conftest import drop_run, open_leo_test
 
 RUN, BASE = "zz_test_discom", "zz_test_discom_base"
 START = "2026-04-27T00:00:00+00:00"
@@ -29,27 +28,7 @@ def _ts(minutes):
 def seeded():
     """Seeds into its own database (leo_test), never the real one, so it runs
     whether or not a built world is loaded. Only an unreachable Postgres skips."""
-    psycopg2 = pytest.importorskip("psycopg2")
-    conn_args = dict(host=os.environ.get("POSTGRES_HOST", "localhost"), port=int(os.environ.get("POSTGRES_PORT", "5432")),
-                     user=os.environ.get("POSTGRES_USER", "leo"), password=os.environ.get("POSTGRES_PASSWORD", "leo"))
-    try:
-        admin = psycopg2.connect(dbname="postgres", connect_timeout=2, **conn_args)
-    except psycopg2.OperationalError:
-        pytest.skip("Postgres not reachable")
-    admin.autocommit = True
-    with admin.cursor() as cur:
-        cur.execute("SELECT 1 FROM pg_database WHERE datname = 'leo_test'")
-        fresh = cur.fetchone() is None
-        if fresh:
-            cur.execute("CREATE DATABASE leo_test")
-    admin.close()
-    c = psycopg2.connect(dbname="leo_test", **conn_args)
-    from contracts.migrate import migrate
-    if fresh:
-        with c.cursor() as cur:
-            cur.execute(open("contracts/ddl.sql").read())
-        c.commit()
-    migrate(c, verbose=False)
+    c, conn_args = open_leo_test()
     from cloud import db as cloud_db
     saved = cloud_db.DB_DSN
     cloud_db.DB_DSN = "postgresql://{user}:{password}@{host}:{port}/leo_test".format(**conn_args)

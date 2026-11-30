@@ -50,6 +50,7 @@ from gateway.controller import PHASES, Controller, TickOutput
 from gateway.devices import DeviceError, Inverters, PremiseMeters
 from gateway.ingest import IngestError, Ingestor
 from gateway.registry import Registry, load_registry
+from gateway.store import Buffer, Uplink
 
 log = logging.getLogger("leo.gateway")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -74,12 +75,16 @@ TOPIC_HEARTBEAT = "leo/gateway/heartbeat"
 
 INTERVAL = timedelta(minutes=15)
 
+# The gateway's own disk: everything it records waits here until the cloud
+# has it (gateway/store.py), so control never depends on the cloud link.
+BUFFER_PATH = os.environ.get("GATEWAY_BUFFER_PATH", "gateway_buffer.sqlite")
+
 
 def db_connect():
     return psycopg2.connect(
         host=os.environ.get("POSTGRES_HOST", "localhost"), port=int(os.environ.get("POSTGRES_PORT", "5432")),
         user=os.environ.get("POSTGRES_USER", "leo"), password=os.environ.get("POSTGRES_PASSWORD", "leo"),
-        dbname=os.environ.get("POSTGRES_DB", "leo"),
+        dbname=os.environ.get("POSTGRES_DB", "leo"), connect_timeout=3,
     )
 
 
@@ -89,6 +94,10 @@ def is_boundary(ts: datetime) -> bool:
 
 class PlanNotApproved(RuntimeError):
     pass
+
+
+class CloudUnavailable(RuntimeError):
+    """The cloud is unreachable and nothing for this run is cached locally."""
 
 
 @dataclass
@@ -109,6 +118,7 @@ class Run:
     islanded_in_interval: set = field(default_factory=set)
     meter_kwh: dict = field(default_factory=dict)      # household -> cumulative kWh at last read
     soc: dict = field(default_factory=dict)
+    transition_ts: set = field(default_factory=set)    # mode_transition has one row per (run, instant)
 
 
 class Gateway:
@@ -121,12 +131,15 @@ class Gateway:
         self.mqtt_connected = False
         self.ticks_seen = 0
         self.last_error: Optional[str] = None
+        self.buffer = Buffer(BUFFER_PATH)
+        self.uplink = Uplink(self.buffer, db_connect)
         self._worker = threading.Thread(target=self._work, name="gateway-worker", daemon=True)
 
     # ---- plumbing ---------------------------------------------------------
 
     def start(self) -> None:
         self._worker.start()
+        self.uplink.start()
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"leo-{GATEWAY_ID}")
         client.on_connect = self._on_connect
         client.on_disconnect = lambda *a, **k: setattr(self, "mqtt_connected", False)
@@ -137,6 +150,7 @@ class Gateway:
         self.mqtt = client
 
     def stop(self) -> None:
+        self.uplink.stop()
         if self.mqtt is not None:
             self.mqtt.loop_stop()
             self.mqtt.disconnect()
@@ -181,9 +195,16 @@ class Gateway:
                         self.conn = None
 
     def _db(self):
+        """The cloud database, for day start only. Control never uses it."""
+        if not self.uplink.link_up:
+            raise psycopg2.OperationalError("cloud link is cut (simulated)")
         if self.conn is None or self.conn.closed:
             self.conn = db_connect()
         return self.conn
+
+    def _emit(self, table: str, **row) -> None:
+        """Record a row locally; the uplink delivers it to the cloud."""
+        self.buffer.add(table, row)
 
     def _publish(self, topic: str, payload: dict) -> None:
         if self.mqtt is not None:
@@ -191,21 +212,19 @@ class Gateway:
 
     # ---- runs -------------------------------------------------------------
 
-    def _start_run(self, run_id: str, plan_date: date_cls, plan_run_id: Optional[str],
-                   forecast_run_id: Optional[str], control: bool) -> dict:
+    def _fetch_start(self, run_id: str, plan_date: date_cls, plan_run_id: Optional[str],
+                     forecast_run_id: Optional[str], control: bool) -> dict:
+        """Everything the day needs from the cloud, read once: the registry and,
+        under control, the approved plan and its forecast."""
         conn = self._db()
         cur = conn.cursor()
         cur.execute("SELECT 1 FROM run WHERE run_id = %s", (run_id,))
         if cur.fetchone() is None:
             raise LookupError(f"run {run_id!r} is not registered")
-        registry = load_registry(conn)
-        self.ingestor = Ingestor(registry.sensors)
-        day_start = datetime.combine(plan_date, datetime.min.time(), tzinfo=timezone.utc)
-        run = Run(run_id=run_id, plan_date=plan_date, control=control, day_start=day_start,
-                  day_end=day_start + timedelta(days=1), registry=registry)
-        summary = {"run_id": run_id, "plan_date": plan_date.isoformat(), "control": control}
+        bundle = {"registry": load_registry(conn)}
         if control:
             plan_run_id = plan_run_id or run_id
+            day_start = datetime.combine(plan_date, datetime.min.time(), tzinfo=timezone.utc)
             cur.execute("""SELECT phase::text, ts_end, setpoint_kw, approved_at, approved_by FROM plan
                            WHERE run_id = %s AND plan_date = %s ORDER BY phase, ts_end""", (plan_run_id, plan_date))
             rows = cur.fetchall()
@@ -215,18 +234,46 @@ class Gateway:
                     raise PlanNotApproved(f"no complete plan for phase {p} on {plan_date} under run {plan_run_id!r}")
                 if any(r[3] is None for r in ph):
                     raise PlanNotApproved(f"the plan for phase {p} on {plan_date} has not been approved")
-                run.plan_kw[p] = np.array([r[2] for r in ph])
             cur.execute("""SELECT phase::text, ts_end, p50_kw FROM forecast
                            WHERE run_id = %s AND model = 'net_load' AND ts_end > %s AND ts_end <= %s
-                           ORDER BY phase, ts_end""", (forecast_run_id or plan_run_id, day_start, run.day_end))
+                           ORDER BY phase, ts_end""",
+                        (forecast_run_id or plan_run_id, day_start, day_start + timedelta(days=1)))
             frows = cur.fetchall()
             p50 = {p: np.array([r[2] for r in frows if r[0] == p]) for p in PHASES}
             if any(len(v) != 96 for v in p50.values()):
                 raise LookupError(f"no day-ahead forecast for {plan_date} under run {forecast_run_id or plan_run_id!r}")
+            bundle.update(plan_rows=rows, p50=p50)
+        cur.close()
+        return bundle
+
+    def _start_run(self, run_id: str, plan_date: date_cls, plan_run_id: Optional[str],
+                   forecast_run_id: Optional[str], control: bool) -> dict:
+        key = f"start:{run_id}:{plan_date}:{plan_run_id}:{forecast_run_id}:{control}"
+        from_cache = False
+        try:
+            bundle = self._fetch_start(run_id, plan_date, plan_run_id, forecast_run_id, control)
+            self.buffer.put_cache(key, bundle)         # only an approved plan is ever cached
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
+            bundle = self.buffer.get_cache(key)
+            if bundle is None:
+                raise CloudUnavailable(f"cloud unreachable and run {run_id!r} was never cached here: {exc}")
+            from_cache = True
+            log.warning("cloud unreachable: starting run %s from the plan cached on this gateway", run_id)
+        registry = bundle["registry"]
+        self.ingestor = Ingestor(registry.sensors)
+        day_start = datetime.combine(plan_date, datetime.min.time(), tzinfo=timezone.utc)
+        run = Run(run_id=run_id, plan_date=plan_date, control=control, day_start=day_start,
+                  day_end=day_start + timedelta(days=1), registry=registry)
+        summary = {"run_id": run_id, "plan_date": plan_date.isoformat(), "control": control,
+                   "started_from_cache": from_cache}
+        if control:
+            rows = bundle["plan_rows"]
+            for p in PHASES:
+                run.plan_kw[p] = np.array([r[2] for r in rows if r[0] == p])
             dvdp = registry.voltage_sensitivity()
             run.controller = Controller(registry.blocks, registry.sensors, registry.premises,
                                         registry.nominal_v_ln, registry.v_limit_pct, dvdp)
-            run.controller.start_day(plan_date, p50)
+            run.controller.start_day(plan_date, bundle["p50"])
             run.inverters = Inverters(INVERTER_HOST, INVERTER_PORT, registry.unit_by_phase)
             run.meters = PremiseMeters(METER_HOST, METER_PORT, registry.meter_unit_by_household)
             for h in registry.premises["household_id"]:
@@ -236,7 +283,6 @@ class Gateway:
                 run.inverters.idle(p)
             summary.update({"approved_by": rows[0][4], "dvdp_pu_per_kw": dvdp,
                             "planned_discharge_kwh": {p: float(np.clip(run.plan_kw[p], 0, None).sum() * 0.25) for p in PHASES}})
-        cur.close()
         self.run = run
         log.info("run %s started (%s, %s)", run_id, plan_date, "control" if control else "shadow")
         return summary
@@ -253,14 +299,15 @@ class Gateway:
                     log.warning("could not idle %s on stop: %s", p, exc)
             run.inverters.close()
             run.meters.close()
-        log.info("run %s stopped", run.run_id)
-        return {"stopped": run.run_id}
+        drained = self.uplink.drain(float(os.environ.get("GATEWAY_STOP_DRAIN_S", "30")))
+        log.info("run %s stopped (%s)", run.run_id, "all rows delivered to the cloud" if drained
+                 else f"{self.buffer.pending()} row(s) still waiting for the cloud link")
+        return {"stopped": run.run_id, "cloud_rows_pending": self.buffer.pending()}
 
     def _notice(self, notice_ts: datetime, start: datetime, end: datetime, reason: str) -> dict:
         run = self._require_control()
         out = run.controller.announce_load_shedding(notice_ts, start, end, reason)
         self._persist(run, out)
-        self._db().commit()
         return {"mode": run.controller.mode.mode, "reserve_soc": run.controller.notice.reserve_soc}
 
     def _require_control(self) -> Run:
@@ -280,11 +327,8 @@ class Gateway:
         if run.controller is not None:
             run.controller.set_supply(up.sensor_id, up.supply_present)
         if run.day_start <= up.batch_end <= run.day_end:
-            cur = self._db().cursor()
-            cur.execute("""INSERT INTO sensor_reading (run_id, sensor_id, ts_end, voltage_v, supply_present, provenance)
-                           VALUES (%s,%s,%s,%s,%s,'measured') ON CONFLICT DO NOTHING""",
-                        (run.run_id, up.sensor_id, up.batch_end, up.mean_voltage_v, up.supply_present))
-            self.conn.commit()
+            self._emit("sensor_reading", run_id=run.run_id, sensor_id=up.sensor_id, ts_end=up.batch_end,
+                       voltage_v=up.mean_voltage_v, supply_present=up.supply_present)
 
     def _on_event(self, topic: str, payload: bytes) -> None:
         if self.ingestor is None:
@@ -296,12 +340,9 @@ class Gateway:
         if run.controller is not None:
             run.controller.set_supply(ev.sensor_id, ev.kind == "power_restore")
         if ev.kind == "power_fail" and run.day_start <= ev.ts <= run.day_end:
-            cur = self._db().cursor()
-            cur.execute("""INSERT INTO event (run_id, ts, kind, scope, source, payload)
-                           VALUES (%s,%s,'power_fail',%s,'sensor',%s)""",
-                        (run.run_id, ev.ts, f"phase:{ev.phase}", psycopg2.extras.Json(
-                            {"sensor_id": ev.sensor_id, "placement": ev.placement, "last_voltage_v": ev.last_voltage_v})))
-            self.conn.commit()
+            self._emit("event", run_id=run.run_id, ts=ev.ts, kind="power_fail", scope=f"phase:{ev.phase}", source="sensor",
+                       payload=json.dumps({"sensor_id": ev.sensor_id, "placement": ev.placement,
+                                           "last_voltage_v": ev.last_voltage_v}))
 
     # ---- the control tick (C7 at boundaries, C9 always) -------------------
 
@@ -324,7 +365,7 @@ class Gateway:
         if run.control:
             self._control_tick(run, ts, seg_h)
         run.last_tick = ts
-        self._db().commit()
+        self.uplink.wake.set()
         self._ack(run, ts)
 
     def _ack(self, run: Run, ts: datetime) -> None:
@@ -334,7 +375,7 @@ class Gateway:
                                         "mode": mode})
 
     def _control_tick(self, run: Run, ts: datetime, seg_h: float) -> None:
-        ctl, cur = run.controller, self._db().cursor()
+        ctl = run.controller
         try:
             tel = {p: run.inverters.read_telemetry(p) for p in PHASES}
         except DeviceError as exc:
@@ -346,16 +387,15 @@ class Gateway:
             t = tel[p]
             run.soc[p] = t.soc
             run.energy_kwh[p] = run.energy_kwh.get(p, 0.0) + t.power_kw * seg_h
-            cur.execute("""INSERT INTO battery_telemetry (run_id, block_id, ts, soc, power_kw, voltage_v, grid_present, alarm_bits)
-                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-                        (run.run_id, f"BATT-{p}", ts, t.soc, t.power_kw, t.voltage_v, t.grid_present, t.alarm_bits))
+            self._emit("battery_telemetry", run_id=run.run_id, block_id=f"BATT-{p}", ts=ts, soc=t.soc,
+                       power_kw=t.power_kw, voltage_v=t.voltage_v, grid_present=t.grid_present, alarm_bits=t.alarm_bits)
         run.islanded_in_interval |= set(ctl.islanded_phases())
 
         boundary = is_boundary(ts)
         if boundary and run.pending:
-            self._finalize_interval(run, ts, cur)
+            self._finalize_interval(run, ts)
         if boundary:
-            self._read_meters(run, ts, cur)
+            self._read_meters(run, ts)
 
         out = ctl.on_tick(ts, run.soc)
         self._persist(run, out)
@@ -378,21 +418,19 @@ class Gateway:
                 run.pending[p] = (float(run.plan_kw[p][i]), d)
             run.energy_kwh = {p: 0.0 for p in PHASES}
             run.islanded_in_interval = set(ctl.islanded_phases())
-        cur.close()
 
-    def _finalize_interval(self, run: Run, ts_end: datetime, cur) -> None:
+    def _finalize_interval(self, run: Run, ts_end: datetime) -> None:
         """The dispatch row for the interval that just ended: what was
         planned, what actually flowed (from the inverter's own telemetry),
         the SoC it ended on, and why."""
         for p, (planned_kw, d) in run.pending.items():
             mode = "backup" if p in run.islanded_in_interval else d.mode
-            cur.execute("""INSERT INTO dispatch (run_id, block_id, ts_end, setpoint_kw, actual_kw, soc_after, mode, rule_triggered)
-                           VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-                        (run.run_id, f"BATT-{p}", ts_end, planned_kw, run.energy_kwh.get(p, 0.0) / 0.25,
-                         run.soc[p], mode, None if mode == "backup" else d.rule))
+            self._emit("dispatch", run_id=run.run_id, block_id=f"BATT-{p}", ts_end=ts_end, setpoint_kw=planned_kw,
+                       actual_kw=run.energy_kwh.get(p, 0.0) / 0.25, soc_after=run.soc[p], mode=mode,
+                       rule_triggered=None if mode == "backup" else d.rule)
         run.pending = {}
 
-    def _read_meters(self, run: Run, ts_end: datetime, cur) -> None:
+    def _read_meters(self, run: Run, ts_end: datetime) -> None:
         backup_live = bool(run.islanded_in_interval)
         for h in run.registry.premises["household_id"]:
             try:
@@ -403,30 +441,26 @@ class Gateway:
             delta = max(0.0, m.backup_kwh - run.meter_kwh.get(h, m.backup_kwh))
             run.meter_kwh[h] = m.backup_kwh
             if backup_live or delta > 1e-6 or m.limit_active:
-                cur.execute("""INSERT INTO premise_meter (run_id, household_id, ts_end, backup_kwh, current_a, limit_active)
-                               VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-                            (run.run_id, h, ts_end, delta, m.current_a, m.limit_active))
+                self._emit("premise_meter", run_id=run.run_id, household_id=h, ts_end=ts_end, backup_kwh=delta,
+                           current_a=m.current_a, limit_active=m.limit_active)
 
     def _persist(self, run: Run, out: TickOutput) -> None:
-        cur = self._db().cursor()
         for e in out.events:
-            cur.execute("INSERT INTO event (run_id, ts, kind, scope, source, payload) VALUES (%s,%s,%s,%s,%s,%s)",
-                        (run.run_id, e.ts, e.kind, e.scope, e.source, psycopg2.extras.Json(e.payload, dumps=lambda o: json.dumps(o, default=str))))
+            self._emit("event", run_id=run.run_id, ts=e.ts, kind=e.kind, scope=e.scope, source=e.source,
+                       payload=json.dumps(e.payload, default=str))
         for tr in out.transitions:
             ts = tr.ts
-            cur.execute("SELECT 1 FROM mode_transition WHERE run_id = %s AND ts = %s", (run.run_id, ts))
-            while cur.fetchone() is not None:  # two transitions in one instant: keep both, in order
+            while ts in run.transition_ts:  # two transitions in one instant: keep both, in order
                 ts += timedelta(seconds=1)
-                cur.execute("SELECT 1 FROM mode_transition WHERE run_id = %s AND ts = %s", (run.run_id, ts))
-            cur.execute("INSERT INTO mode_transition (run_id, ts, from_mode, to_mode, owner, reason) VALUES (%s,%s,%s,%s,%s,%s)",
-                        (run.run_id, ts, tr.from_mode, tr.to_mode, tr.owner, tr.reason))
+            run.transition_ts.add(ts)
+            self._emit("mode_transition", run_id=run.run_id, ts=ts, from_mode=tr.from_mode, to_mode=tr.to_mode,
+                       owner=tr.owner, reason=tr.reason)
         if out.premise_limits_a is not None and run.meters is not None:
             for h, amps in out.premise_limits_a.items():
                 try:
                     run.meters.set_limit(h, amps)
                 except DeviceError as exc:
                     log.error("backup limit for %s failed: %s", h, exc)
-        cur.close()
 
     # ---- introspection ----------------------------------------------------
 
@@ -446,6 +480,12 @@ class Gateway:
                 "latest": {s: {"batch_end": u.batch_end.isoformat(), "supply_present": u.supply_present,
                                "voltage_v": u.last_voltage_v, "active_power_kw": u.active_power_kw}
                            for s, u in ing.latest.items()},
+            },
+            "cloud": {
+                "link_up": self.uplink.link_up, "reachable": self.uplink.connected(),
+                "rows_waiting": self.buffer.pending(), "oldest_waiting_s": self.buffer.oldest_age_s(),
+                "rows_delivered": self.uplink.delivered, "rows_rejected": self.buffer.dead_count(),
+                "last_error": self.uplink.last_error,
             },
             "last_error": self.last_error,
         }
@@ -488,14 +528,14 @@ def _call(fn, *args):
         raise HTTPException(status_code=409, detail=str(exc))
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except DeviceError as exc:
+    except (DeviceError, CloudUnavailable) as exc:
         raise HTTPException(status_code=503, detail=str(exc))
 
 
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "service": "gateway", "mqtt_connected": gateway.mqtt_connected,
-            "run": gateway.run.run_id if gateway.run else None}
+            "run": gateway.run.run_id if gateway.run else None, "cloud_rows_waiting": gateway.buffer.pending()}
 
 
 @app.get("/state")
@@ -516,3 +556,17 @@ def stop_run() -> dict:
 @app.post("/notices/load_shedding")
 def load_shedding_notice(req: LoadSheddingNotice) -> dict:
     return _call(gateway._notice, req.notice_ts, req.start, req.end, req.reason)
+
+
+class Link(BaseModel):
+    up: bool
+
+
+@app.post("/link")
+def set_link(req: Link) -> dict:
+    """Demo and test switch: cut (up=false) or restore the gateway's link to
+    the cloud. Control carries on either way; recorded rows queue locally and
+    are delivered, in order, when the link returns. A real outage (Postgres
+    stopped, network gone) behaves the same."""
+    gateway.uplink.set_link(req.up)
+    return {"link_up": req.up, "rows_waiting": gateway.buffer.pending()}

@@ -207,6 +207,7 @@ def run_day(
     notice: Notice | None = None,
     forecast_run_id: str = "normal",
     approve: bool = True,
+    link_cut: tuple[pd.Timestamp, pd.Timestamp] | None = None,
 ) -> dict:
     """One simulated day, with every LEO decision made by the edge gateway.
 
@@ -272,8 +273,21 @@ def run_day(
     prev_v = voltages_now(detect_violations(net, v_limit_pct))
 
     n_trips = 0
+    link_state = "up"
     for i, ts in enumerate(target_ts):
         start = ts - INTERVAL
+        # A7 demo: the gateway's link to the cloud database is cut for a stretch of the day.
+        # The sim itself still writes the world's rows; only the gateway's uplink is affected.
+        if link_cut is not None:
+            if link_state == "up" and link_cut[0] <= start < link_cut[1]:
+                devices.gateway_link(False)
+                link_state = "cut"
+                print(f"  {run_id}: gateway link to the cloud CUT at {start}", flush=True)
+            elif link_state == "cut" and start >= link_cut[1]:
+                held = devices.gateway_link(True)
+                link_state = "restored"
+                print(f"  {run_id}: link restored at {start}; the gateway had {held['cloud_rows_waiting']} row(s) queued "
+                      f"for {link_cut[1] - link_cut[0]}", flush=True)
         loads = household_load_full_kw.loc[ts].to_dict() if ts in household_load_full_kw.index else {}
 
         for phase in PHASES:
@@ -725,6 +739,9 @@ def main() -> None:
     parser.add_argument("--approval", action=argparse.BooleanOptionalAction, default=True,
                         help="the operator approves each day's plan through the API (default). --no-approval "
                              "leaves plans as drafts: the gateway refuses them and the day runs idle")
+    parser.add_argument("--offline", action=argparse.BooleanOptionalAction, default=False,
+                        help="also record 'offline': the peak day with the gateway's link to the cloud cut 18:00-21:30 IST. "
+                             "Control must carry on; compare its dispatch with 'normal'")
     parser.add_argument("--surplus", action=argparse.BooleanOptionalAction, default=True,
                          help="produce the 'surplus'/'surplus_baseline' midday-overvoltage runs")
     parser.add_argument("--surplus-date", default="2026-02-11",
@@ -1018,6 +1035,19 @@ def main() -> None:
             np.random.default_rng(scenario["sim"]["seed"] + 11),
         )
         print("done.")
+
+    if args.offline:
+        # 18:00-21:30 IST covers the evening peak; IST -> UTC: subtract 5:30.
+        cut = (pd.Timestamp(plan_date, tz="UTC") + pd.Timedelta(hours=12, minutes=30),
+               pd.Timestamp(plan_date, tz="UTC") + pd.Timedelta(hours=16))
+        print("\n=== gateway offline run ('offline'): link to the cloud cut during the evening peak ===")
+        init_run(conn, "offline", True, scenario["sim"]["seed"], plan_date,
+                 f"sim/loop.py recorded run: the gateway's cloud link is cut {cut[0]}-{cut[1]} (A7)")
+        copy_dr_rows(conn, "normal", "offline")
+        record_day("offline", True, plan_date, plans, accepted_reduction_kw,
+                   dr_window=(window_start, window_end), load_adjust=auto_adjust, link_cut=cut)
+        write_dr_window_events(conn, "offline", dr_result, window_start, window_end, len(accepted_reduction_kw))
+        write_auto_dr_events(conn, "offline", auto_summary, approval_ts, window_start)
 
     # Storyboard beat 6: an outage at 19:40 IST, restored 90 minutes later.
     # IST -> UTC: subtract 5:30.

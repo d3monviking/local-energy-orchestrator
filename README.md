@@ -398,6 +398,7 @@ pip install -r requirements.txt
 export POSTGRES_PORT=5433
 python -m world.build                         # neighbourhood, households, sensors, batteries → Postgres
 python -m sim.loop                            # records all six scenarios through the gateway (needs the stack up)
+# python -m sim.loop --offline                # also records "offline": the peak day with the gateway's cloud link cut mid-peak
 python -m cloud.settlement.run_settlement     # next-morning settlement for the peak day
 python -m cloud.recommendations               # DISCOM recommendations
 ```

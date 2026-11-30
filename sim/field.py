@@ -146,6 +146,12 @@ class Field:
             raise GatewayRefused(f"gateway refused run {run_id}: {r.status_code} {r.text}")
         return r.json()
 
+    def gateway_link(self, up: bool) -> dict:
+        """Cut or restore the gateway's link to the cloud (A7 demo)."""
+        r = requests.post(f"{self.gateway_url}/link", timeout=10, json={"up": up})
+        r.raise_for_status()
+        return {"cloud_rows_waiting": r.json()["rows_waiting"]}
+
     def gateway_stop(self) -> None:
         requests.post(f"{self.gateway_url}/runs/stop", timeout=30).raise_for_status()
 

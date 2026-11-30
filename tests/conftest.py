@@ -87,3 +87,32 @@ def sms(monkeypatch):
     monkeypatch.setenv("SMS_URL", f"http://127.0.0.1:{server.server_port}")
     yield _FakeSms.received
     server.shutdown()
+
+
+def open_leo_test():
+    """A connection to the dedicated `leo_test` database (created with the
+    schema and migrations if missing), plus its connection arguments. Tests
+    that seed their own rows use this, so they never touch a built world and
+    never skip because one is loaded. Skips only if Postgres is unreachable."""
+    psycopg2 = pytest.importorskip("psycopg2")
+    args = dict(host=os.environ.get("POSTGRES_HOST", "localhost"), port=int(os.environ.get("POSTGRES_PORT", "5432")),
+                user=os.environ.get("POSTGRES_USER", "leo"), password=os.environ.get("POSTGRES_PASSWORD", "leo"))
+    try:
+        admin = psycopg2.connect(dbname="postgres", connect_timeout=2, **args)
+    except psycopg2.OperationalError:
+        pytest.skip("Postgres not reachable")
+    admin.autocommit = True
+    with admin.cursor() as cur:
+        cur.execute("SELECT 1 FROM pg_database WHERE datname = 'leo_test'")
+        fresh = cur.fetchone() is None
+        if fresh:
+            cur.execute("CREATE DATABASE leo_test")
+    admin.close()
+    c = psycopg2.connect(dbname="leo_test", **args)
+    if fresh:
+        with c.cursor() as cur:
+            cur.execute(open("contracts/ddl.sql").read())
+        c.commit()
+    from contracts.migrate import migrate
+    migrate(c, verbose=False)
+    return c, args
