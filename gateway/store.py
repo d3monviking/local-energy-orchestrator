@@ -32,6 +32,11 @@ log = logging.getLogger("leo.gateway.store")
 # What each outbox table becomes in the cloud database. Every statement is
 # safe to repeat: a row the cloud already has is skipped.
 INSERT_SQL = {
+    # the gateway confirming it holds a load-shedding notice, or its cancellation (a repeat changes nothing)
+    "notice_ack": """UPDATE shedding_notice SET gateway_id = %(gateway_id)s, acked_at = COALESCE(acked_at, %(at)s::timestamptz)
+        WHERE id = %(id)s""",
+    "notice_cancel_ack": """UPDATE shedding_notice SET gateway_id = %(gateway_id)s,
+        cancel_acked_at = COALESCE(cancel_acked_at, %(at)s::timestamptz) WHERE id = %(id)s""",
     # a live day registers itself (gateway/service.py); a repeat, or the cloud having done it first, changes nothing
     "run": """INSERT INTO run (run_id, scenario, leo_enabled, seed, sim_start, sim_end, notes)
         VALUES (%(run_id)s,%(scenario)s,%(leo_enabled)s,%(seed)s,%(sim_start)s,%(sim_end)s,%(notes)s) ON CONFLICT DO NOTHING""",

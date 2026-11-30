@@ -123,6 +123,7 @@ def gw(tmp_path, monkeypatch):
 class Reg:   # the bits of a Registry that resume needs
     unit_by_phase, meter_unit_by_household = {"R": 1, "Y": 2, "B": 3}, {"h1": 1}
     sensors, premises, nominal_v_ln = SENSORS, PREMISES, 250.0
+    dt_id = "zzn"
 
 
 def running(gw):

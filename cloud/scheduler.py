@@ -12,6 +12,7 @@ Every second it looks at the time and does what is due:
   alerts      every few seconds: turn the gateway's events into household alerts (cloud/alerts.py, deduplicated).
   escalate    every few seconds: tell the DISCOM what it needs to know (cloud/escalation.py): what the approved plan leaves
               out of limits, an unplanned outage the moment it is recorded, voltage the sensors read out of limits for an hour.
+  watch       every second: raise an alarm if the gateway has stopped reporting, clear it when it resumes (cloud/ops.py).
   deliver     every second: send what the webhook queue holds, with retries (cloud/webhook.py).
 
 The next day is the one whose plan is due: (now + 10 h).date(), so 19:30 IST the evening before up to the end of
@@ -30,7 +31,7 @@ import pandas as pd
 import psycopg2
 import requests
 
-from cloud import alerts, escalation, webhook
+from cloud import alerts, escalation, ops, webhook
 from cloud.jobs.day_ahead import has_plan, run_day_ahead, run_id_for
 from cloud.timesource import make_time_source
 
@@ -139,6 +140,11 @@ class Scheduler:
             if time.monotonic() - self._escalate_at >= ESCALATE_EVERY_S:
                 self._escalate_at = time.monotonic()
                 did += self._escalate(conn, now, day)
+            try:
+                did += ops.check_gateways(conn, now.to_pydatetime())
+            except Exception:
+                conn.rollback()
+                log.exception("gateway liveness check failed")
             try:
                 sent = webhook.deliver_due(conn)
                 if sent["delivered"] or sent["failed"]:

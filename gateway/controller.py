@@ -289,19 +289,33 @@ class Controller:
     # ---- C7: Pre-outage on a DISCOM notice -------------------------------
 
     def announce_load_shedding(self, notice_ts: datetime, start: datetime, end: datetime,
-                               reason: str = "") -> TickOutput:
+                               reason: str = "", quiet: bool = False) -> TickOutput:
         cut_h = (end - start).total_seconds() / 3600.0
         reserve = {}
         for p, block in self.blocks.items():
             kw = float((self.premises.loc[self.premises["phase"] == p, "max_current_a"] * self.nominal_v_ln / 1000.0).sum())
             reserve[p] = pre_outage_reserve_soc(block, kw, cut_h)
         self.notice = _Notice(notice_ts, start, end, reason, reserve)
-        out = TickOutput(events=[EventRecord(notice_ts, "load_shedding_notice", "upstream", {
+        # `quiet`: a notice that an earlier day's run already announced (a cut that spans midnight), picked up again by the
+        # new day's controller: it still raises the reserve, but households are not told a second time.
+        out = TickOutput(events=[] if quiet else [EventRecord(notice_ts, "load_shedding_notice", "upstream", {
             "scheduled_start": start.isoformat(), "scheduled_end": end.isoformat(), "reason": reason,
             "reserve_soc": reserve}, source="discom")])
         if self.mode.mode == "normal":
             self.mode, tr = transition(self.mode, notice_ts, pre_outage_risk=True)
             tr.reason = "DISCOM load-shedding notice"
+            out.transitions.append(tr)
+        return out
+
+    def cancel_load_shedding(self, ts: datetime, reason: str = "the DISCOM cancelled the cut") -> TickOutput:
+        """The announced cut is off: stand the reserve down. An outage that has already begun is not touched."""
+        out = TickOutput()
+        if self.notice is None:
+            return out
+        self.notice = None
+        if self.mode.mode == "pre_outage" and self.outage is None:
+            self.mode, tr = transition(self.mode, ts, risk_cleared=True)
+            tr.reason = reason
             out.transitions.append(tr)
         return out
 

@@ -175,6 +175,28 @@ async def reject_plan(run_id: str, reason: str = Body(..., embed=True), by: str 
     return {"run_id": run_id, "status": "rejected", "reason": reason}
 
 
+@router.get("/api/ops/alarms")
+async def ops_alarms(open_only: bool = True, limit: int = 50) -> list[dict]:
+    """Alarms for the operator: a gateway that has stopped reporting. Newest first."""
+    async with db.pool().acquire() as conn:
+        rows = await conn.fetch("""SELECT id, kind, subject, raised_at, cleared_at, detail FROM ops_alarm
+                                   WHERE ($1::boolean IS FALSE OR cleared_at IS NULL) ORDER BY id DESC LIMIT $2""", open_only, limit)
+    return [{"id": r["id"], "kind": r["kind"], "subject": r["subject"], "raised_at": r["raised_at"].isoformat(),
+             "cleared_at": r["cleared_at"].isoformat() if r["cleared_at"] else None,
+             "detail": json.loads(r["detail"]) if isinstance(r["detail"], str) else r["detail"]} for r in rows]
+
+
+@router.get("/api/ops/gateways")
+async def ops_gateways() -> list[dict]:
+    """Each gateway's last sign of life, with how long ago it arrived (on the database's clock)."""
+    async with db.pool().acquire() as conn:
+        rows = await conn.fetch("""SELECT gateway_id, ts, run_id, mode, rows_waiting, halted, detail,
+                                          extract(epoch FROM now() - received_at) AS silent_s FROM gateway_heartbeat ORDER BY gateway_id""")
+    return [{"gateway_id": r["gateway_id"], "ts": r["ts"].isoformat(), "run_id": r["run_id"], "mode": r["mode"],
+             "rows_waiting": r["rows_waiting"], "halted": r["halted"], "silent_s": round(float(r["silent_s"]), 1),
+             "detail": json.loads(r["detail"]) if isinstance(r["detail"], str) else r["detail"]} for r in rows]
+
+
 @router.get("/api/dispatch/{run_id}")
 async def dispatch_for_run(run_id: str) -> list[dict]:
     """Live operations view (§8.3): SoC across the three blocks, mode,

@@ -2,6 +2,7 @@
 
 import RunSelect, { LoadState, useRunParam } from "@/components/operator/RunSelect";
 import { DISCOM_RUNS, Section, Tile, ist, useApi } from "@/components/discom/bits";
+import PlannedCuts from "@/components/discom/PlannedCuts";
 
 type Outage = {
   start: string; end: string | null; duration_min: number | null; cause: string | null; planned: boolean; scope: string;
@@ -23,6 +24,9 @@ export default function Reliability() {
         </div>
         <RunSelect runs={DISCOM_RUNS} value={run} onChange={setRun} />
       </div>
+      <Section title="Planned cuts" note="Tell LEO about a scheduled cut. The gateway raises its batteries' reserve ahead of it, and confirms here that it has the notice.">
+        <PlannedCuts />
+      </Section>
       <LoadState error={error} loading={loading} onRetry={reload} />
       {data && data.outages.length === 0 && (
         <p className="text-sm text-[var(--leo-text-dim)]">No outages in this recording{data.notices.length ? "" : "."}</p>

@@ -10,9 +10,11 @@ from __future__ import annotations
 import csv
 import io
 import json
-from datetime import datetime, timedelta
+import os
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Body, HTTPException, Response
+from pydantic import BaseModel
 
 from cloud import db, explain, webhook
 from eval.thermal import aging_step
@@ -114,6 +116,75 @@ async def advance_recommendation(run_id: str, rec_id: str) -> dict:
             await webhook.enqueue_recommendation_async(conn, "recommendation.status_changed", run_id,
                                                        next(r for r in recs if r["rec_id"] == rec_id))
     return {"rec_id": rec_id, "status": next_status}
+
+
+# ---------------------------------------------------------------- planned cuts (load shedding)
+
+class SheddingNotice(BaseModel):
+    start: datetime
+    end: datetime
+    reason: str = ""
+    notice_ts: datetime | None = None          # when it was issued; default: now (required if the system runs on simulated time)
+    source: str = "discom_api"
+    entered_by: str | None = None
+
+
+def _notice_json(r) -> dict:
+    def t(x):
+        return x.isoformat() if x else None
+    return {"id": r["id"], "dt_id": r["dt_id"], "notice_ts": t(r["notice_ts"]), "start": t(r["start_ts"]), "end": t(r["end_ts"]),
+            "reason": r["reason"], "source": r["source"], "entered_by": r["entered_by"], "created_at": t(r["created_at"]),
+            "cancelled_at": t(r["cancelled_at"]),
+            # has the gateway confirmed it holds the notice (and, if cancelled, the cancellation)?
+            "gateway": {"id": r["gateway_id"], "acked_at": t(r["acked_at"]), "cancel_acked_at": t(r["cancel_acked_at"])}}
+
+
+@router.post("/api/discom/notices/load-shedding")
+async def post_shedding_notice(n: SheddingNotice) -> dict:
+    """A DISCOM load-shedding schedule for this transformer. Stored here; the gateway pulls it (it need not be reachable
+    from here, and a gateway that is offline when this is posted picks it up when its link returns) and acknowledges it,
+    which `gateway.acked_at` shows. The gateway then raises its reserve ahead of the cut (docs/live_mode.md)."""
+    for name, v in (("start", n.start), ("end", n.end), ("notice_ts", n.notice_ts)):
+        if v is not None and v.tzinfo is None:
+            raise HTTPException(422, f"{name} needs a time zone, e.g. 2026-04-27T14:00:00+05:30")
+    if n.end <= n.start:
+        raise HTTPException(422, "end must be after start")
+    if n.source not in ("discom_api", "operator"):
+        raise HTTPException(422, "source must be 'discom_api' or 'operator'")
+    if n.notice_ts is None:
+        if os.environ.get("LEO_TIME", "mqtt") != "system":
+            raise HTTPException(422, "notice_ts is required: this system runs on simulated time")
+        n.notice_ts = datetime.now(timezone.utc)
+    async with db.pool().acquire() as conn:
+        dt_id = await conn.fetchval("SELECT dt_id FROM neighbourhood ORDER BY id LIMIT 1")
+        if dt_id is None:
+            raise HTTPException(409, "no neighbourhood is registered")
+        row = await conn.fetchrow(
+            """INSERT INTO shedding_notice (dt_id, notice_ts, start_ts, end_ts, reason, source, entered_by)
+               VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *""",
+            dt_id, n.notice_ts, n.start, n.end, n.reason, n.source, n.entered_by)
+    return _notice_json(row)
+
+
+@router.get("/api/discom/notices")
+async def list_shedding_notices(active_after: datetime | None = None) -> list[dict]:
+    """Planned cuts, newest first; `active_after` keeps those ending after that time."""
+    async with db.pool().acquire() as conn:
+        rows = await conn.fetch("SELECT * FROM shedding_notice WHERE ($1::timestamptz IS NULL OR end_ts > $1) ORDER BY id DESC LIMIT 200",
+                                active_after)
+    return [_notice_json(r) for r in rows]
+
+
+@router.post("/api/discom/notices/{notice_id}/cancel")
+async def cancel_shedding_notice(notice_id: int, cancelled_at: datetime | None = Body(None, embed=True)) -> dict:
+    """The cut is off. The gateway stands its reserve down when it next looks (it confirms in `cancel_acked_at`)."""
+    async with db.pool().acquire() as conn:
+        row = await conn.fetchrow(
+            "UPDATE shedding_notice SET cancelled_at = COALESCE(cancelled_at, $2) WHERE id = $1 RETURNING *",
+            notice_id, cancelled_at or datetime.now(timezone.utc))
+    if row is None:
+        raise HTTPException(404, f"no notice {notice_id}")
+    return _notice_json(row)
 
 
 # ---------------------------------------------------------------- helpers

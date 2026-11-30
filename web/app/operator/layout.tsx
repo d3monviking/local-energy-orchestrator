@@ -1,4 +1,5 @@
 import RoleHeader from "@/components/layout/RoleHeader";
+import OpsBanner from "@/components/ops/OpsBanner";
 
 export default function OperatorLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -14,6 +15,7 @@ export default function OperatorLayout({ children }: { children: React.ReactNode
           { href: "/operator/members", label: "Members" },
         ]}
       />
+      <OpsBanner />
       <div className="flex-1">{children}</div>
     </div>
   );

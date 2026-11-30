@@ -161,6 +161,8 @@ class Run:
     blind_in_interval: bool = False                    # the inverters were unreachable for part of this interval
     halted: bool = False                               # the plan was withdrawn: hold the batteries at 0 kW
     halt_reason: str = ""
+    notice_ids: set = field(default_factory=set)       # load-shedding notices this run has dealt with (gateway pulls them)
+    notice_cancelled: set = field(default_factory=set)
     supply_clock: SupplyClock = field(default_factory=SupplyClock)   # newest report wins, per sensor
     transition_ts: set = field(default_factory=set)    # mode_transition has one row per (run, instant)
 
@@ -183,9 +185,10 @@ class Gateway:
         self._last_prefetch: Optional[datetime] = None
         self._last_auto_submit = 0.0
         self._last_heartbeat = 0.0
+        self._last_cloud_beat = -1e9
         self._last_inv_poll = 0.0
         self._poll_busy = False
-        self.uplink = Uplink(self.buffer, db_connect, periodic=self._watch_plan, periodic_every_s=PLAN_CHECK_S)
+        self.uplink = Uplink(self.buffer, db_connect, periodic=self._periodic, periodic_every_s=PLAN_CHECK_S)
         self._watch_conn = None
         self._worker = threading.Thread(target=self._work, name="gateway-worker", daemon=True)
 
@@ -709,7 +712,8 @@ class Gateway:
 
     CHECKPOINT_FIELDS = ("run_id", "plan_date", "control", "plan_kw", "last_tick", "pending", "energy_kwh",
                          "islanded_in_interval", "meter_kwh", "soc", "transition_ts", "supply_clock", "halted",
-                         "halt_reason", "plan_run_id", "start_key", "controller", "blind_in_interval")
+                         "halt_reason", "plan_run_id", "start_key", "controller", "blind_in_interval", "notice_ids",
+                         "notice_cancelled")
 
     def _checkpoint(self, run: Run) -> None:
         """Save what a restarted gateway needs to carry on this day: the controller's state and the
@@ -757,6 +761,94 @@ class Gateway:
         return self._resume()
 
     # ---- the plan must stay approved --------------------------------------
+
+    def _periodic(self) -> None:
+        """What the gateway asks the cloud, every few seconds while the link is up (on the uplink thread)."""
+        for check in (self._watch_plan, self._watch_notices, self._send_heartbeat):
+            try:
+                check()
+            except Exception as exc:                       # the cloud is unreachable or in a bad moment: nothing to learn
+                log.debug("cloud check %s skipped: %s", check.__name__, exc)
+
+    def _send_heartbeat(self) -> None:
+        """A sign of life for the cloud (cloud/ops.py raises an alarm when these stop). Written straight to the cloud, not
+        queued: only the latest matters, and a heartbeat that waited out an outage would say nothing true."""
+        mono = time.monotonic()
+        if mono - self._last_cloud_beat < HEARTBEAT_S:
+            return
+        run = self.run
+        now = self._clock_now() or datetime.now(timezone.utc)
+        if self._watch_conn is None or self._watch_conn.closed:
+            self._watch_conn = db_connect()
+        detail = {"clock": CLOCK, "policy": BATTERY_POLICY, "mqtt_connected": self.mqtt_connected,
+                  "inverter_grid": dict(run.controller.inv_grid) if run and run.controller else None,
+                  "rows_rejected": self.buffer.dead_count(), "local_write_failures": self.buffer.write_failures,
+                  "last_error": self.last_error}
+        try:
+            with self._watch_conn.cursor() as cur:
+                cur.execute("""INSERT INTO gateway_heartbeat (gateway_id, ts, received_at, run_id, mode, rows_waiting, halted, detail)
+                               VALUES (%s,%s,now(),%s,%s,%s,%s,%s)
+                               ON CONFLICT (gateway_id) DO UPDATE SET ts = EXCLUDED.ts, received_at = now(), run_id = EXCLUDED.run_id,
+                                 mode = EXCLUDED.mode, rows_waiting = EXCLUDED.rows_waiting, halted = EXCLUDED.halted,
+                                 detail = EXCLUDED.detail""",
+                            (GATEWAY_ID, now, run.run_id if run else None,
+                             run.controller.mode.mode if run and run.controller else ("shadow" if run else None),
+                             self.buffer.pending(), bool(run and run.halted), psycopg2.extras.Json(detail)))
+            self._watch_conn.commit()
+        except Exception:
+            self._watch_conn = None
+            raise
+        self._last_cloud_beat = mono
+
+    def _clock_now(self) -> Optional[datetime]:
+        if CLOCK == "system":
+            return datetime.now(timezone.utc)
+        run = self.run
+        return run.last_tick if run is not None and run.last_tick is not None else None
+
+    def _watch_notices(self) -> None:
+        """Planned cuts the DISCOM has posted to the cloud (POST /api/discom/notices/load-shedding). The gateway pulls
+        them, so it works behind a firewall and a notice posted while the link was down is picked up when it returns."""
+        run = self.run
+        now = self._clock_now()
+        if run is None or run.controller is None or now is None:
+            return
+        if self._watch_conn is None or self._watch_conn.closed:
+            self._watch_conn = db_connect()
+        try:
+            with self._watch_conn.cursor() as cur:
+                cur.execute("""SELECT id, notice_ts, start_ts, end_ts, reason, cancelled_at, acked_at FROM shedding_notice
+                               WHERE dt_id = (SELECT dt_id FROM neighbourhood WHERE id = %s) AND end_ts > %s ORDER BY id""",
+                            (run.registry.dt_id, now))
+                rows = cur.fetchall()
+            self._watch_conn.rollback()
+        except Exception:
+            self._watch_conn = None
+            raise
+        todo = [r for r in rows if r[0] not in run.notice_ids or (r[5] is not None and r[0] not in run.notice_cancelled)]
+        if todo:
+            self.submit(self._apply_notices, run.run_id, todo)
+
+    def _apply_notices(self, run_id: str, rows: list) -> None:
+        run = self.run
+        if run is None or run.run_id != run_id or run.controller is None:
+            return
+        now = self._clock_now() or run.last_tick or run.day_start
+        for id_, notice_ts, start, end, reason, cancelled_at, acked_at in rows:
+            if id_ not in run.notice_ids:
+                run.notice_ids.add(id_)
+                if cancelled_at is not None:                   # cancelled before this gateway ever saw it
+                    run.notice_cancelled.add(id_)
+                    continue
+                out = run.controller.announce_load_shedding(notice_ts, start, end, reason, quiet=acked_at is not None)
+                self._persist(run, out)
+                self._emit("notice_ack", id=id_, gateway_id=GATEWAY_ID, at=now)
+                log.warning("load-shedding notice %s from the DISCOM: cut %s to %s, reserve raised", id_, start, end)
+            elif cancelled_at is not None and id_ not in run.notice_cancelled:
+                run.notice_cancelled.add(id_)
+                self._persist(run, run.controller.cancel_load_shedding(now))
+                self._emit("notice_cancel_ack", id=id_, gateway_id=GATEWAY_ID, at=now)
+                log.warning("load-shedding notice %s cancelled: reserve stood down", id_)
 
     def _watch_plan(self) -> None:
         """Runs on the uplink thread while the link is up. The operator can withdraw or reject a plan after
