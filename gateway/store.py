@@ -32,6 +32,9 @@ log = logging.getLogger("leo.gateway.store")
 # What each outbox table becomes in the cloud database. Every statement is
 # safe to repeat: a row the cloud already has is skipped.
 INSERT_SQL = {
+    # a live day registers itself (gateway/service.py); a repeat, or the cloud having done it first, changes nothing
+    "run": """INSERT INTO run (run_id, scenario, leo_enabled, seed, sim_start, sim_end, notes)
+        VALUES (%(run_id)s,%(scenario)s,%(leo_enabled)s,%(seed)s,%(sim_start)s,%(sim_end)s,%(notes)s) ON CONFLICT DO NOTHING""",
     "sensor_reading": """INSERT INTO sensor_reading (run_id, sensor_id, ts_end, voltage_v, supply_present, provenance)
         VALUES (%(run_id)s,%(sensor_id)s,%(ts_end)s,%(voltage_v)s,%(supply_present)s,'measured') ON CONFLICT DO NOTHING""",
     "battery_telemetry": """INSERT INTO battery_telemetry (run_id, block_id, ts, soc, power_kw, voltage_v, grid_present, alarm_bits)

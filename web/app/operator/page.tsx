@@ -36,6 +36,7 @@ const MODE_LABEL: Record<string, string> = {
 const RULE_TEXT: Record<string, string> = {
   peak_shave: "live peak shaving", absorb_surplus: "soaking up solar surplus",
   valley_fill: "filling the overnight dip", overvoltage: "holding voltage down",
+  forecast_miss: "following a load the forecast missed", energy_adjust: "adjusting to the energy left",
 };
 
 type DispatchRow = { block_id: string; ts_end: string; setpoint_kw: number; actual_kw: number; soc_after: number; mode: string; rule_triggered: string | null };

@@ -7,7 +7,8 @@ sensor readings and the backup circuit.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+import os
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Body, HTTPException
 
@@ -130,7 +131,11 @@ async def approve_whole_plan(run_id: str, approved_by: str = "operator-1") -> di
         sim_start = await conn.fetchval("SELECT sim_start FROM run WHERE run_id = $1", run_id)
         if sim_start is None:
             raise HTTPException(404, f"no run {run_id!r}")
-        stamp = sim_start - timedelta(hours=6)
+        # A recorded day is approved at its own 23:30 IST slot on D-1 (so a replay keeps "plan approved" in the right
+        # place on the timeline). A live day, with LEO_TIME=system, is approved when the operator actually clicks.
+        live_now = os.environ.get("LEO_TIME", "mqtt") == "system" and await conn.fetchval(
+            "SELECT scenario = 'live' FROM run WHERE run_id = $1", run_id)
+        stamp = datetime.now(timezone.utc) if live_now else sim_start - timedelta(hours=6)
         done = await conn.execute(
             "UPDATE plan SET approved_at = $2, approved_by = $3 WHERE run_id = $1 AND approved_at IS NULL",
             run_id, stamp, approved_by,

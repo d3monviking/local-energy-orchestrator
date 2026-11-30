@@ -210,6 +210,11 @@ class Field:
             log.warning("gateway did not ack %s; the inverters run on their watchdog", ts)
         return ok
 
+    def clock_to(self, ts: pd.Timestamp) -> None:
+        """Move the clock without waiting for the gateway: time passing while nothing is happening, such as the
+        evening before a day when the cloud's day-ahead job runs."""
+        requests.post(f"{self.clock_url}/jump", json={"to": ts.to_pydatetime().isoformat()}, timeout=10).raise_for_status()
+
     # ---- inverter physics -------------------------------------------------
 
     def set_grid(self, phase: str, present: bool) -> None:

@@ -47,7 +47,8 @@ import psycopg2.extras
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from gateway.controller import PHASES, Controller, TickOutput
+from gateway.clock import SystemClock
+from gateway.controller import DEFAULT_POLICY, PHASES, Controller, TickOutput
 from gateway.devices import DeviceError, Inverters, PremiseMeters
 from gateway.ingest import IngestError, Ingestor, SupplyClock
 from gateway.registry import Registry, load_registry
@@ -88,6 +89,18 @@ RESUME_MAX_AGE_H = float(os.environ.get("GATEWAY_RESUME_MAX_AGE_H", "6"))
 PLAN_CHECK_S = float(os.environ.get("GATEWAY_PLAN_CHECK_S", "5"))
 # A sensor timestamp further ahead of the gateway's clock than this is rejected as clock skew.
 MAX_CLOCK_AHEAD = timedelta(minutes=20)
+# Where time comes from. "mqtt": ticks published by the clock service (the simulation drives the day, and the demo's
+# recording script starts each day and approves its plan). "system": the gateway keeps time itself from the system
+# clock, starts each day on its own and picks up the approved plan (gateway/clock.py): how it runs on a real box.
+CLOCK = os.environ.get("GATEWAY_CLOCK", "mqtt")
+AUTO_DAY = os.environ.get("GATEWAY_AUTO_DAY", "1" if CLOCK == "system" else "0") == "1"
+TICK_GRACE_S = float(os.environ.get("GATEWAY_TICK_GRACE_S", "30"))      # wait for the boundary's sensor uplinks
+C9_PERIOD_S = float(os.environ.get("GATEWAY_C9_PERIOD_S", "60"))        # outage logic cadence outside normal mode
+HEARTBEAT_S = float(os.environ.get("GATEWAY_HEARTBEAT_S", "60"))
+PREFETCH_FROM_UTC_HOUR = int(os.environ.get("GATEWAY_PREFETCH_FROM_UTC_HOUR", "18"))   # 23:30 IST: the plan is approved
+AUTO_DAY_RETRY_S = float(os.environ.get("GATEWAY_AUTO_DAY_RETRY_S", "60"))
+# How the battery relates to the approved plan: plan | resolve | hybrid (gateway/controller.py).
+BATTERY_POLICY = os.environ.get("GATEWAY_POLICY", DEFAULT_POLICY)
 
 
 def db_connect():
@@ -162,6 +175,13 @@ class Gateway:
         self.ticks_seen = 0
         self.last_error: Optional[str] = None
         self.buffer = Buffer(BUFFER_PATH, int(os.environ.get("GATEWAY_BUFFER_MAX_ROWS", "500000")))
+        self.clock: Optional[SystemClock] = None
+        self._event_pending = False
+        self._auto_day_busy = False
+        self._last_day_try: Optional[datetime] = None      # in the clock's own time, real or simulated
+        self._last_prefetch: Optional[datetime] = None
+        self._last_auto_submit = 0.0
+        self._last_heartbeat = 0.0
         self.uplink = Uplink(self.buffer, db_connect, periodic=self._watch_plan, periodic_every_s=PLAN_CHECK_S)
         self._watch_conn = None
         self._worker = threading.Thread(target=self._work, name="gateway-worker", daemon=True)
@@ -172,6 +192,12 @@ class Gateway:
         self._worker.start()
         self.uplink.start()
         self.submit(self._resume)          # a gateway that restarted mid-day takes the day back over
+        if CLOCK == "system":
+            self.clock = SystemClock(lambda ts: self.submit(self._handle_tick, ts), grace_s=TICK_GRACE_S,
+                                     c9_period_s=C9_PERIOD_S, needs_c9=self._needs_c9,
+                                     event_pending=lambda: self._event_pending, clear_event=self._clear_event,
+                                     on_time=self._on_time)
+            self.clock.start()
         # A persistent session: while this process is down or reconnecting, the broker keeps the QoS 1
         # messages (sensor events, clock ticks) addressed to it and delivers them, in order, on return.
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"leo-{GATEWAY_ID}", clean_session=False)
@@ -184,6 +210,8 @@ class Gateway:
         self.mqtt = client
 
     def stop(self) -> None:
+        if self.clock is not None:
+            self.clock.stop()
         self.uplink.stop()
         if self.mqtt is not None:
             self.mqtt.loop_stop()
@@ -198,7 +226,8 @@ class Gateway:
         # Never work in paho's network thread: queue it, in arrival order,
         # behind anything already waiting.
         if msg.topic == TOPIC_TICK:
-            self.submit(self._on_tick, msg.payload)
+            if CLOCK == "mqtt":
+                self.submit(self._on_tick, msg.payload)
         elif msg.topic.endswith("/up"):
             self.submit(self._on_uplink, msg.topic, msg.payload)
         elif msg.topic.endswith("/event"):
@@ -247,14 +276,15 @@ class Gateway:
     # ---- runs -------------------------------------------------------------
 
     def _fetch_start(self, run_id: str, plan_date: date_cls, plan_run_id: Optional[str],
-                     forecast_run_id: Optional[str], control: bool) -> dict:
+                     forecast_run_id: Optional[str], control: bool, require_run: bool = True) -> dict:
         """Everything the day needs from the cloud, read once: the registry and,
         under control, the approved plan and its forecast."""
         conn = self._db()
         cur = conn.cursor()
-        cur.execute("SELECT 1 FROM run WHERE run_id = %s", (run_id,))
-        if cur.fetchone() is None:
-            raise LookupError(f"run {run_id!r} is not registered")
+        if require_run:
+            cur.execute("SELECT 1 FROM run WHERE run_id = %s", (run_id,))
+            if cur.fetchone() is None:
+                raise LookupError(f"run {run_id!r} is not registered")
         bundle = {"registry": load_registry(conn)}
         if control:
             plan_run_id = plan_run_id or run_id
@@ -280,16 +310,24 @@ class Gateway:
         cur.close()
         return bundle
 
+    @staticmethod
+    def _start_key(run_id, plan_date, plan_run_id, forecast_run_id, control) -> str:
+        return f"start:{run_id}:{plan_date}:{plan_run_id}:{forecast_run_id}:{control}"
+
     def _start_run(self, run_id: str, plan_date: date_cls, plan_run_id: Optional[str],
-                   forecast_run_id: Optional[str], control: bool) -> dict:
-        key = f"start:{run_id}:{plan_date}:{plan_run_id}:{forecast_run_id}:{control}"
+                   forecast_run_id: Optional[str], control: bool, require_run: bool = True) -> dict:
+        key = self._start_key(run_id, plan_date, plan_run_id, forecast_run_id, control)
         from_cache = False
         try:
-            bundle = self._fetch_start(run_id, plan_date, plan_run_id, forecast_run_id, control)
+            bundle = self._fetch_start(run_id, plan_date, plan_run_id, forecast_run_id, control, require_run)
             bundle["cached_at"] = time.time()
             self.buffer.put_cache(key, bundle)         # only an approved plan is ever cached
+            self.buffer.put_cache("registry", bundle["registry"])
         except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
             bundle = self.buffer.get_cache(key)
+            if bundle is None and not control:         # a day that only records needs just what the site is made of
+                reg = self.buffer.get_cache("registry")
+                bundle = None if reg is None else {"registry": reg, "cached_at": time.time()}
             if bundle is None:
                 raise CloudUnavailable(f"cloud unreachable and run {run_id!r} was never cached here: {exc}")
             age_h = (time.time() - bundle.get("cached_at", 0)) / 3600
@@ -312,8 +350,8 @@ class Gateway:
                 run.plan_kw[p] = np.array([r[2] for r in rows if r[0] == p])
             dvdp = registry.voltage_sensitivity()
             run.controller = Controller(registry.blocks, registry.sensors, registry.premises,
-                                        registry.nominal_v_ln, registry.v_limit_pct, dvdp)
-            run.controller.start_day(plan_date, bundle["p50"])
+                                        registry.nominal_v_ln, registry.v_limit_pct, dvdp, policy=BATTERY_POLICY)
+            run.controller.start_day(plan_date, bundle["p50"], plan_kw=run.plan_kw)
             run.inverters = Inverters(INVERTER_HOST, INVERTER_PORT, registry.unit_by_phase)
             run.meters = PremiseMeters(METER_HOST, METER_PORT, registry.meter_unit_by_household)
             for h in registry.premises["household_id"]:
@@ -328,7 +366,7 @@ class Gateway:
         log.info("run %s started (%s, %s)", run_id, plan_date, "control" if control else "shadow")
         return summary
 
-    def _stop_run(self) -> dict:
+    def _stop_run(self, drain: bool = True) -> dict:
         run, self.run = self.run, None
         if run is None:
             return {"stopped": None}
@@ -341,7 +379,7 @@ class Gateway:
             run.inverters.close()
             run.meters.close()
         self.buffer.delete_cache("checkpoint")
-        drained = self.uplink.drain(float(os.environ.get("GATEWAY_STOP_DRAIN_S", "30")))
+        drained = self.uplink.drain(float(os.environ.get("GATEWAY_STOP_DRAIN_S", "30")) if drain else 0.0)
         log.info("run %s stopped (%s)", run.run_id, "all rows delivered to the cloud" if drained
                  else f"{self.buffer.pending()} row(s) still waiting for the cloud link")
         return {"stopped": run.run_id, "cloud_rows_pending": self.buffer.pending()}
@@ -384,6 +422,8 @@ class Gateway:
         run = self.run
         if run is None:
             return
+        if CLOCK == "system":
+            self._event_pending = True     # the gateway's clock runs the outage logic at once (gateway/clock.py)
         # a late event is still recorded (it happened) but must not undo newer state
         if run.controller is not None:
             if run.supply_clock.accept(ev.sensor_id, ev.ts):
@@ -403,6 +443,12 @@ class Gateway:
         except ValueError:
             log.warning("unparseable tick %r", payload)
             return
+        self._handle_tick(ts)
+
+    def _handle_tick(self, ts: datetime) -> None:
+        """One tick of time, from the clock service or the gateway's own clock."""
+        if AUTO_DAY and CLOCK == "mqtt":
+            self._auto_day(ts)          # no system clock thread in this mode: the ticks are the only time there is
         self.ticks_seen += 1
         run = self.run
         if run is None or not (run.day_start <= ts <= run.day_end):
@@ -530,6 +576,90 @@ class Gateway:
                 except DeviceError as exc:
                     log.error("backup limit for %s failed: %s", h, exc)
 
+    # ---- live mode: the gateway runs its own day ---------------------------
+
+    def _needs_c9(self) -> bool:
+        run = self.run
+        return run is not None and run.controller is not None and run.controller.mode.mode != "normal"
+
+    def _clear_event(self) -> None:
+        self._event_pending = False
+
+    def _on_time(self, now: datetime) -> None:
+        """Called by the gateway's clock once a second: a heartbeat for the cloud, and the day's housekeeping."""
+        mono = time.monotonic()
+        if mono - self._last_heartbeat >= HEARTBEAT_S:
+            self._last_heartbeat = mono
+            run = self.run
+            self._publish(TOPIC_HEARTBEAT, {"gateway_id": GATEWAY_ID, "ts": now.isoformat(),
+                                            "run_id": run.run_id if run else None,
+                                            "mode": (run.controller.mode.mode if run and run.controller else "shadow"),
+                                            "cloud_rows_waiting": self.buffer.pending(), "halted": bool(run and run.halted)})
+        if AUTO_DAY and not self._auto_day_busy and mono - self._last_auto_submit >= 5.0:
+            self._last_auto_submit = mono
+            self._auto_day_busy = True
+            self.submit(self._auto_day, now)
+
+    def _auto_day(self, now: datetime) -> None:
+        """Start, upgrade and end the gateway's days by itself (GATEWAY_AUTO_DAY): no one POSTs /runs/start."""
+        try:
+            today = now.date()
+            run = self.run
+            if run is not None and run.plan_date < today and now >= run.day_end + timedelta(seconds=TICK_GRACE_S):
+                self._stop_run(drain=False)         # yesterday's closing tick was queued before this job; do not wait for the cloud
+                run = None
+            if run is not None and run.plan_date > today:
+                return
+            if run is None or (not run.control and run.plan_date == today):
+                if self._last_day_try is None or (now - self._last_day_try).total_seconds() >= AUTO_DAY_RETRY_S:
+                    self._last_day_try = now
+                    self._start_live_day(today, now, upgrade=run is not None)
+            if now.hour >= PREFETCH_FROM_UTC_HOUR and (
+                    self._last_prefetch is None or (now - self._last_prefetch).total_seconds() >= 600):
+                self._last_prefetch = now
+                self._prefetch(today + timedelta(days=1))
+        except Exception:
+            log.exception("automatic day handling failed")
+        finally:
+            self._auto_day_busy = False
+
+    def _start_live_day(self, today: date_cls, now: datetime, upgrade: bool = False) -> None:
+        run_id = f"live-{today.isoformat()}"
+        day_start = datetime.combine(today, datetime.min.time(), tzinfo=timezone.utc)
+        if not upgrade:
+            # The gateway registers its own day (the cloud's day-ahead job normally has already; this is a no-op then),
+            # so that what it records always has a run to belong to, even if that job never ran.
+            self._emit("run", run_id=run_id, scenario="live", leo_enabled=True, seed=0, sim_start=day_start,
+                       sim_end=day_start + timedelta(days=1), notes="a live day, registered by the gateway")
+        try:
+            out = self._start_run(run_id, today, run_id, run_id, True, require_run=False)
+            log.info("live day %s started under control, plan approved by %s", run_id, out.get("approved_by"))
+            if now - day_start < timedelta(minutes=15):
+                self._handle_tick(day_start)       # the day's first interval still gets its decision
+            return
+        except (PlanNotApproved, LookupError) as exc:
+            reason = f"no approved plan ({exc})"
+        except CloudUnavailable as exc:
+            reason = f"cloud unreachable, no cached plan ({exc})"
+        if upgrade:
+            return                                   # already recording; try again later
+        log.warning("live day %s starts in shadow mode: %s. The batteries stay idle until a plan is approved.", run_id, reason)
+        try:
+            self._start_run(run_id, today, None, None, False, require_run=False)
+        except CloudUnavailable as exc:
+            log.error("live day %s cannot start at all: %s", run_id, exc)
+
+    def _prefetch(self, day: date_cls) -> None:
+        """Keep tomorrow's approved plan on the gateway's own disk, so that midnight does not depend on the cloud."""
+        run_id = f"live-{day.isoformat()}"
+        try:
+            bundle = self._fetch_start(run_id, day, run_id, run_id, True, require_run=False)
+        except (PlanNotApproved, LookupError, psycopg2.Error):
+            return
+        bundle["cached_at"] = time.time()
+        self.buffer.put_cache(self._start_key(run_id, day, run_id, run_id, True), bundle)
+        log.info("tomorrow's approved plan (%s) is cached on this gateway", run_id)
+
     # ---- resume after a restart -------------------------------------------
 
     CHECKPOINT_FIELDS = ("run_id", "plan_date", "control", "plan_kw", "last_tick", "pending", "energy_kwh",
@@ -629,6 +759,7 @@ class Gateway:
         ing = self.ingestor
         return {
             "gateway_id": GATEWAY_ID, "mqtt_connected": self.mqtt_connected, "ticks_seen": self.ticks_seen,
+            "clock": {"source": CLOCK, "auto_day": AUTO_DAY, "policy": BATTERY_POLICY},
             "run": None if run is None else {
                 "run_id": run.run_id, "plan_date": run.plan_date.isoformat(), "control": run.control,
                 "last_tick": run.last_tick.isoformat() if run.last_tick else None,

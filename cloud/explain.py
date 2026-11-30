@@ -350,6 +350,15 @@ async def action_log(conn, run_id: str) -> list[dict]:
             return ("charge", "pre_outage", "Pre-outage: raising reserve ahead of the scheduled cut — charging within the safe limit")
         if rule == "pre_outage_hold":
             return ("hold", "pre_outage", "Pre-outage: reserve full — holding charge for backup, not discharging")
+        if rule in ("forecast_miss", "energy_adjust"):
+            if abs(a) <= 0.01:
+                return None
+            kind = "discharge" if a > 0 else "charge"
+            if rule == "forecast_miss":
+                return (kind, "live", "The load the busbar CT measured was well off the forecast, so the battery moved off the "
+                        "approved plan, by at most half its power, to follow it")
+            return (kind, "live", "The energy left in the pack no longer matched what the rest of the approved plan needs, "
+                    "so the battery adjusted by a bounded step")
         if rule == "undervoltage":
             if a <= 0.01:
                 return ("empty", "live", "Live rule wanted to discharge (far-end below floor) but the battery is at its reserve floor")
@@ -362,7 +371,7 @@ async def action_log(conn, run_id: str) -> list[dict]:
                 return ("charge", "plan", "Planned: forecast overvoltage on this phase — absorbing the PV surplus")
             return ("charge", "plan", "Planned pre-charge: midday window with network headroom, filling up for the forecast evening peak")
         if a > 0.01:
-            return ("discharge", "plan", "Planned: forecast undervoltage/overload on this phase — discharging to support voltage")
+            return ("discharge", "plan", "Following the approved plan: discharging through the evening to cut the forecast peak and support voltage")
         return None
 
     for block in sorted({r["block_id"] for r in disp}):

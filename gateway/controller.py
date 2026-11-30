@@ -28,10 +28,29 @@ import numpy as np
 import pandas as pd
 
 from gateway.orchestrator.modes import ModeState, ModeTransition, transition
-from gateway.orchestrator.planner_shave import live_setpoint
+from gateway.orchestrator.planner_shave import CHARGE_WINDOW_IST, DISCHARGE_WINDOW_IST, in_window, live_setpoint
 from gateway.outage import allocate_backup_power, classify_outage, stage_restoration
 
 PHASES = ("R", "Y", "B")
+
+# How the battery relates to the plan the operator approved (docs/…: "plan as the baseline"):
+#   plan     follow the approved schedule exactly; only the safety rules (voltage limits, the pre-outage
+#            reserve, the pack's own limits) may override it.
+#   resolve  ignore the schedule's setpoints and re-run the same peak-shaving calculation every 15 minutes on
+#            what is left of the window (the original behaviour, kept for comparison).
+#   hybrid   follow the schedule; question it only when it is no longer sound, and then move each setpoint by
+#            a bounded amount toward the re-solved one, saying why (rule_triggered).
+POLICIES = ("plan", "resolve", "hybrid")
+DEFAULT_POLICY = "hybrid"           # chosen from eval/policy_compare.py: docs/battery_plan_vs_live.md
+
+
+@dataclass(frozen=True)
+class PolicyParams:
+    band_pct: float = 0.20      # the measured load may differ from the forecast by this share ...
+    band_kw: float = 4.0        # ... or this many kW, whichever is larger, before the plan is questioned
+    energy_tol: float = 0.20    # usable energy may differ from what the rest of the plan needs by this share
+    max_dev_frac: float = 0.5   # a deviation moves a setpoint at most this share of the block's power off the plan
+    min_dev_kw: float = 0.25    # a move smaller than this is not a deviation (it is the plan, to rounding)
 DT_H = 0.25
 INTERVAL = timedelta(minutes=15)
 
@@ -84,6 +103,44 @@ def pre_outage_reserve_soc(block: BlockSpec, backup_kw_on_phase: float, cut_hour
     return min(PRE_OUTAGE_SOC_CAP, SOC_BACKUP_FLOOR + need_kwh / (block.capacity_kwh * block.efficiency))
 
 
+def _bms_clip(sp: float, soc: float, block: "BlockSpec") -> float:
+    """What the pack can actually deliver or absorb this interval."""
+    if sp > 0:
+        return min(sp, max(0.0, soc - block.soc_min) * block.capacity_kwh * block.efficiency / DT_H)
+    if sp < 0:
+        return -min(-sp, max(0.0, block.soc_max - soc) * block.capacity_kwh / block.efficiency / DT_H)
+    return sp
+
+
+def _follow_plan(i: int, *, plan_kw: np.ndarray, resolved_sp: float, measured: float, forecast_p50_kw: np.ndarray,
+                 soc: float, block: "BlockSpec", local_hour: np.ndarray, max_ch: float, max_dis: float,
+                 policy: str, params: PolicyParams) -> tuple[float, Optional[str]]:
+    """The setpoint under the 'plan' and 'hybrid' policies, and the reason if it left the plan."""
+    plan_sp = _bms_clip(float(np.clip(plan_kw[i], -max_ch, max_dis)), soc, block)
+    if policy == "plan":
+        return plan_sp, None
+    fc = float(forecast_p50_kw[i])
+    load_off = abs(measured - fc) > max(params.band_pct * abs(fc), params.band_kw)
+    energy_off = False
+    if in_window(local_hour[i], DISCHARGE_WINDOW_IST):
+        mask = in_window(local_hour[i:], DISCHARGE_WINDOW_IST)
+        need = float(np.clip(plan_kw[i:][mask], 0, None).sum()) * DT_H          # what the rest of the plan delivers
+        have = max(0.0, soc - block.soc_min) * block.capacity_kwh * block.efficiency
+        energy_off = need > 0 and abs(have - need) > params.energy_tol * need
+    elif in_window(local_hour[i], CHARGE_WINDOW_IST):
+        mask = in_window(local_hour[i:], CHARGE_WINDOW_IST)
+        need = float(-np.clip(plan_kw[i:][mask], None, 0).sum()) * DT_H         # what the rest of the plan draws
+        room = max(0.0, block.soc_max - soc) * block.capacity_kwh / block.efficiency
+        energy_off = need > 0 and abs(room - need) > params.energy_tol * need
+    if not (load_off or energy_off):
+        return plan_sp, None
+    lim = params.max_dev_frac * block.power_kw
+    sp = float(np.clip(resolved_sp, plan_sp - lim, plan_sp + lim))
+    if abs(sp - plan_sp) < params.min_dev_kw:       # questioning the plan changed nothing worth reporting
+        return plan_sp, None
+    return sp, ("forecast_miss" if load_off else "energy_adjust")
+
+
 def live_decision(
     i: int,
     *,
@@ -99,6 +156,9 @@ def live_decision(
     local_hour: np.ndarray,
     pre_outage: bool,
     reserve_soc: float,
+    plan_kw: Optional[np.ndarray] = None,
+    policy: str = "resolve",
+    params: PolicyParams = PolicyParams(),
 ) -> tuple[Decision, float]:
     """One block's setpoint for interval i, and the updated forecast bias.
 
@@ -122,6 +182,10 @@ def live_decision(
         floor = max(block.soc_min, reserve_soc) if pre_outage else block.soc_min
         sp, rule = live_setpoint(i, measured, forecast_p50_kw, bias_kw, local_hour, soc, block.capacity_kwh,
                                  block.power_kw, floor, block.soc_max, block.efficiency)
+        if policy != "resolve" and plan_kw is not None and not pre_outage:
+            sp, rule = _follow_plan(i, plan_kw=plan_kw, resolved_sp=sp, measured=measured, forecast_p50_kw=forecast_p50_kw,
+                                    soc=soc, block=block, local_hour=local_hour, max_ch=max_ch, max_dis=max_dis,
+                                    policy=policy, params=params)
         if far_end_v_pu > 1 + v_limit_pu and soc < block.soc_max:
             sp, rule = min(sp, -max_ch), "overvoltage"
     sp = float(np.clip(sp, -max_ch, max_dis))
@@ -176,7 +240,12 @@ class Controller:
     """
 
     def __init__(self, blocks: dict[str, BlockSpec], sensors: pd.DataFrame, premises: pd.DataFrame,
-                 nominal_v_ln: float, v_limit_pct: float, dvdp: dict[str, float]):
+                 nominal_v_ln: float, v_limit_pct: float, dvdp: dict[str, float],
+                 policy: str = DEFAULT_POLICY, params: PolicyParams = PolicyParams()):
+        if policy not in POLICIES:
+            raise ValueError(f"policy must be one of {POLICIES}, not {policy!r}")
+        self.policy, self.params = policy, params
+        self.plan_kw: dict[str, np.ndarray] = {}
         self.blocks = blocks
         self.sensors = sensors.reset_index(drop=True)
         self.premises = premises.reset_index(drop=True)
@@ -194,7 +263,8 @@ class Controller:
 
     # ---- day-ahead inputs -------------------------------------------------
 
-    def start_day(self, plan_date, forecast_p50: dict[str, np.ndarray]) -> None:
+    def start_day(self, plan_date, forecast_p50: dict[str, np.ndarray], plan_kw: Optional[dict] = None) -> None:
+        self.plan_kw = {p: np.asarray(v, dtype=float) for p, v in (plan_kw or {}).items()}
         self.day_ts = day_intervals(plan_date)
         self.local_hour = local_hours(self.day_ts)
         self.forecast_p50 = {p: np.asarray(v, dtype=float) for p, v in forecast_p50.items()}
@@ -342,11 +412,12 @@ class Controller:
                 i, load_kw=load_kw.get(p), busbar_v_pu=busbar_v_pu[p], far_end_v_pu=far_end_v_pu[p],
                 soc=soc[p], block=block, dvdp_pu_per_kw=self.dvdp[p], v_limit_pu=self.v_limit_pu,
                 forecast_p50_kw=self.forecast_p50[p], bias_kw=self.bias[p], local_hour=self.local_hour,
-                pre_outage=pre_outage, reserve_soc=reserve)
+                pre_outage=pre_outage, reserve_soc=reserve,
+                plan_kw=self.plan_kw.get(p), policy=self.policy, params=self.params)
         return decisions
 
 
 __all__ = [
-    "BlockSpec", "Controller", "Decision", "EventRecord", "ModeTransition", "TickOutput", "day_intervals",
+    "DEFAULT_POLICY", "POLICIES", "PolicyParams", "BlockSpec", "Controller", "Decision", "EventRecord", "ModeTransition", "TickOutput", "day_intervals",
     "live_decision", "local_hours", "pre_outage_reserve_soc",
 ]

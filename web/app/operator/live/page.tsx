@@ -17,6 +17,8 @@ const RULE_TEXT: Record<string, string> = {
   absorb_surplus: "Soaked up surplus solar",
   valley_fill: "Charged in the overnight dip",
   overvoltage: "Held voltage down",
+  forecast_miss: "Followed a load the forecast missed",
+  energy_adjust: "Adjusted to the energy actually left",
 };
 
 type DispatchRow = { block_id: string; ts_end: string; setpoint_kw: number; actual_kw: number; soc_after: number; mode: string; rule_triggered: string | null };

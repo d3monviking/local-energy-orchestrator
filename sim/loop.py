@@ -148,25 +148,7 @@ def init_run(conn, run_id: str, leo_enabled: bool, seed: int, plan_date: date_cl
     cur.close()
 
 
-def draft_plan(conn, run_id: str, plan_date: date_cls, plans: dict) -> None:
-    """Write the day-ahead plan unapproved, and the plan_drafted event."""
-    cur = conn.cursor()
-    for phase, plan in plans.items():
-        for iv in plan["intervals"]:
-            cur.execute(
-                """INSERT INTO plan (run_id, plan_date, phase, ts_end, setpoint_kw, mode,
-                       planner, reserve_kwh, approved_at, approved_by)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,NULL,NULL)""",
-                (run_id, plan_date, phase, iv["ts_end"], iv["setpoint_kw"], iv["mode"],
-                 plan["planner"], plan["reserve_floor_kwh"]),
-            )
-    drafted_at = pd.Timestamp(plan_date, tz="UTC") - pd.Timedelta(hours=10)   # 19:30 IST on D-1
-    cur.execute(
-        "INSERT INTO event (run_id, ts, kind, scope, source, payload) VALUES (%s,%s,'plan_drafted','all','gateway',%s)",
-        (run_id, drafted_at.to_pydatetime(), psycopg2.extras.Json({"plan_date": plan_date.isoformat(), "run_id": run_id})),
-    )
-    conn.commit()
-    cur.close()
+from cloud.day_ahead_store import draft_plan, persist_forecast  # noqa: E402,F401  (moved: shared with the live job)
 
 
 def approve_via_api(run_id: str) -> None:
@@ -208,6 +190,8 @@ def run_day(
     forecast_run_id: str = "normal",
     approve: bool = True,
     link_cut: tuple[pd.Timestamp, pd.Timestamp] | None = None,
+    live_driven: bool = False,
+    fresh_packs: bool = True,
 ) -> dict:
     """One simulated day, with every LEO decision made by the edge gateway.
 
@@ -228,6 +212,11 @@ def run_day(
     by household id (what a backup premise wants to draw). With
     `leo_enabled` False the gateway runs in shadow mode and the batteries
     are not used: the no-LEO baseline.
+
+    `live_driven` makes this only the world: it never drafts or approves a plan and never tells the gateway to start
+    or stop the day. The gateway starts the day itself when the first tick arrives (GATEWAY_AUTO_DAY=1) and the
+    cloud's day-ahead job has planned it (cloud/scheduler.py), exactly as on a real box. `fresh_packs` False keeps the
+    batteries' charge from the previous day.
     """
     nb = scenario["neighbourhood"]
     v_limit_pct, nominal_v_ln = nb["v_limit_pct"], nb["nominal_v_ln"]
@@ -240,7 +229,7 @@ def run_day(
     # not approved, so an unapproved day runs idle: batteries commanded
     # nothing, everything still recorded.
     control = leo_enabled
-    if leo_enabled and plans is not None:
+    if leo_enabled and plans is not None and not live_driven:
         draft_plan(conn, run_id, plan_date, plans)
         if approve:
             approve_via_api(run_id)
@@ -250,8 +239,10 @@ def run_day(
 
     cur = conn.cursor()
     devices.pause_clock()
-    devices.install({b["phase"]: (b["capacity_kwh"], b["power_kw"]) for b in scenario["battery_blocks"]})
-    devices.gateway_start(run_id, plan_date, control=control, plan_run_id=run_id, forecast_run_id=forecast_run_id)
+    if fresh_packs:
+        devices.install({b["phase"]: (b["capacity_kwh"], b["power_kw"]) for b in scenario["battery_blocks"]})
+    if not live_driven:
+        devices.gateway_start(run_id, plan_date, control=control, plan_run_id=run_id, forecast_run_id=forecast_run_id)
 
     bus_id_by_hhid = dict(zip(feeder.household["id"], feeder.household["bus_id"]))
     hh_bus_by_phase = {p: feeder.household.loc[feeder.household["phase"] == p, "bus_id"].tolist() for p in PHASES}
@@ -449,7 +440,8 @@ def run_day(
             print(f"  {run_id}: {ts} done ({i+1}/96), trips so far: {n_trips}", flush=True)
 
     devices.tick(target_ts[-1])  # closes the last interval: the gateway records its dispatch
-    devices.gateway_stop()
+    if not live_driven:
+        devices.gateway_stop()
     cur.close()
     print(f"{run_id}: finished, {n_trips} overload trip(s), {devices.missed_acks} missed gateway ack(s)")
     return {"trips": n_trips, "missed_acks": devices.missed_acks}
@@ -511,42 +503,6 @@ def write_meter_intervals(
                 (run_id, hh_id, row["ts_end"], row["import_kwh"], row["export_kwh"],
                  row["avg_voltage_v"], row["received_at"], row["provenance"]),
             )
-    conn.commit()
-    cur.close()
-
-
-def persist_forecast(conn, run_id: str, artifacts: dict, dt_id: str) -> None:
-    """Write what the day-ahead plan was based on (§9.5's C5/C6 outputs):
-    P10/P50/P90 net load per phase with its weather inputs -> `forecast`;
-    safe charge/discharge limits -> `phase_limit`; predicted per-bus
-    voltage and loading -> `network_result` with is_forecast = TRUE.
-    These used to be computed and thrown away, which left the operator
-    console nothing to explain a plan with."""
-    from psycopg2.extras import execute_values
-
-    run_time = artifacts["run_time"].to_pydatetime()
-    cur = conn.cursor()
-    cur.execute("DELETE FROM forecast WHERE run_id = %s", (run_id,))
-    execute_values(cur, """INSERT INTO forecast (run_id, model, model_version, dt_id, phase, ts_end, run_time,
-                           p10_kw, p50_kw, p90_kw, inputs_as_of) VALUES %s""", [
-        (run_id, "net_load", "lgbm_q+pvlib_v1", dt_id, r["phase"], r["ts_end"].to_pydatetime(), run_time,
-         r["p10_kw"], r["p50_kw"], r["p90_kw"],
-         psycopg2.extras.Json({"temperature_c": r["temperature_c"], "ghi_w_m2": r["ghi_w_m2"],
-                               "issued_at": run_time.isoformat()}))
-        for r in artifacts["intervals"]
-    ])
-    execute_values(cur, """INSERT INTO phase_limit (run_id, ts_end, phase, max_charge_kw, max_discharge_kw, binding_bus_id)
-                           VALUES %s ON CONFLICT DO NOTHING""", [
-        (run_id, r["ts_end"].to_pydatetime(), r["phase"], r["max_charge_kw"], r["max_discharge_kw"], None)
-        for r in artifacts["intervals"]
-    ])
-    execute_values(cur, """INSERT INTO network_result (run_id, ts_end, bus_id, phase, voltage_v, loading_pct,
-                           violation, is_forecast) VALUES %s ON CONFLICT DO NOTHING""", [
-        (run_id, r["ts_end"].to_pydatetime(), r["bus_id"], r["phase"], float(r["voltage_v"]),
-         None if r["loading_pct"] is None or pd.isna(r["loading_pct"]) else float(r["loading_pct"]),
-         r["violation"], True)
-        for r in artifacts["predicted"]
-    ], page_size=5000)
     conn.commit()
     cur.close()
 

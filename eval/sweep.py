@@ -116,6 +116,11 @@ CONFIGS = {
     "leo_60_15_smart": {"battery": (60.0, 15.0), "dr": True, "smart": True, "label": "LEO, 3 x 60 kWh + automated DR"},
 }
 
+# How the battery relates to the day-ahead plan in this evaluation (gateway/controller.py POLICIES). It stays on
+# "resolve", the behaviour the published numbers were produced with, until the sweep is re-run on the gateway's
+# default policy; set SWEEP_POLICY=hybrid to evaluate that.
+SWEEP_POLICY = os.environ.get("SWEEP_POLICY", "resolve")
+
 W: dict = {}  # the world, built once in the parent and inherited by forked workers
 
 
@@ -588,7 +593,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                         i, load_kw=measured, busbar_v_pu=last_v["bus"][p], far_end_v_pu=last_v["far"][p],
                         soc=soc[p], block=block_spec[p], dvdp_pu_per_kw=dvdp[p], v_limit_pu=v_lim,
                         forecast_p50_kw=fc[p]["p50"], bias_kw=bias[p], local_hour=local_h,
-                        pre_outage=pre_outage, reserve_soc=reserve_soc[p])
+                        pre_outage=pre_outage, reserve_soc=reserve_soc[p], plan_kw=plan[p], policy=SWEEP_POLICY)
                     sp = decision.setpoint_kw
                     # BMS (world side): clip to what the pack can deliver or absorb.
                     if sp > 0:
