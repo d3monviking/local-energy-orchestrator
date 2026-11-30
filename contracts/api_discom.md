@@ -40,3 +40,23 @@ Served by `cloud/routes/discom.py`. Consumed by the DISCOM dashboard; read-only 
 | `GET /api/impact` | year-sweep reliability and economics (existing) |
 
 Tests: `tests/test_discom_api.py`.
+
+## Recommendation webhook (A5)
+
+Set `LEO_WEBHOOK_URL` on the cloud service to push recommendation changes to the DISCOM's own system
+(email gateway, ticketing, chat hook). Unset, nothing is sent. Optional `LEO_WEBHOOK_SECRET` signs the body.
+
+`POST <url>`, `Content-Type: application/json`:
+
+```json
+{"event": "recommendation.created" | "recommendation.status_changed",
+ "run_id": "outage", "sent_at": "2026-...Z",
+ "recommendation": { ...same fields as GET /api/recommendations/{run}/export... }}
+```
+
+- `recommendation.created` is sent when `cloud.recommendations.write_recommendations` inserts a new row;
+  `recommendation.status_changed` when `POST /api/recommendations/{run}/{rec}/advance` moves it on.
+- Signature (if a secret is set): header `X-LEO-Signature: sha256=<hex HMAC-SHA256 of the raw body>`.
+- Delivery runs in the background, 4 attempts with 1, 2, 4 s backoff (`LEO_WEBHOOK_BACKOFF_S` scales it); a
+  failure is logged and never blocks or fails the change. At-least-once: receivers should dedupe on
+  `(run_id, rec_id, status)`.

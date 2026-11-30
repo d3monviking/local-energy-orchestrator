@@ -146,3 +146,58 @@ def test_recommendation_export(api):
     assert out[0]["rec_id"] == "R-2026-04-27-001" and out[0]["recommended_action"] == "flisr_scope"
     assert set(out[0]) == {"rec_id", "dt_id", "phase", "window", "issue", "severity", "residual_gap_kw",
                            "local_actions", "recommended_action", "evidence", "status"}
+
+
+def _receiver():
+    """A tiny HTTP server that records what it is sent."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    got = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            got.append((body, self.headers.get("X-LEO-Signature")))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, got
+
+
+def test_recommendation_webhook_on_status_change(api, monkeypatch):
+    """A5: advancing a recommendation POSTs it, signed, to LEO_WEBHOOK_URL; a dead
+    receiver never blocks the change; with no URL nothing is sent."""
+    import hashlib
+    import hmac
+    base = api.replace("/discom", "")
+    srv, got = _receiver()
+    monkeypatch.setenv("LEO_WEBHOOK_URL", f"http://127.0.0.1:{srv.server_port}/hook")
+    monkeypatch.setenv("LEO_WEBHOOK_SECRET", "s3cret")
+    r = requests.post(f"{base}/recommendations/{RUN}/R-2026-04-27-001/advance")
+    assert r.status_code == 200 and r.json()["status"] == "acknowledged"
+    for _ in range(50):
+        if got:
+            break
+        time.sleep(0.05)
+    body, sig = got[0]
+    msg = json.loads(body)
+    assert msg["event"] == "recommendation.status_changed" and msg["run_id"] == RUN
+    assert msg["recommendation"]["rec_id"] == "R-2026-04-27-001" and msg["recommendation"]["status"] == "acknowledged"
+    assert set(msg["recommendation"]) == {"rec_id", "dt_id", "phase", "window", "issue", "severity", "residual_gap_kw",
+                                          "local_actions", "recommended_action", "evidence", "status"}
+    assert sig == "sha256=" + hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
+    srv.shutdown()
+
+    # receiver is gone: the advance still succeeds (delivery retries in the background)
+    monkeypatch.setenv("LEO_WEBHOOK_BACKOFF_S", "0.01")
+    r = requests.post(f"{base}/recommendations/{RUN}/R-2026-04-27-001/advance")
+    assert r.status_code == 200 and r.json()["status"] == "dispatched"
+
+    # no URL: nothing sent
+    from cloud import webhook
+    monkeypatch.delenv("LEO_WEBHOOK_URL")
+    assert webhook.notify("recommendation.created", RUN, {}) is None

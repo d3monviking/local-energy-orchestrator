@@ -18,6 +18,8 @@ from datetime import datetime, timedelta, timezone
 
 import psycopg2.extras
 
+from cloud import webhook
+
 # Table from System Architecture v3.0 §13 (C13).
 ACTION_BY_ISSUE = {
     "forecast_overload": "rebalance_phase_load",
@@ -166,6 +168,7 @@ def recommend_outage_scope(conn, run_id: str, dt_id: str) -> list[Recommendation
 def write_recommendations(conn, drafts: list[RecommendationDraft], run_id: str) -> int:
     cur = conn.cursor()
     n = 0
+    created = []
     for d in drafts:
         cur.execute(
             """INSERT INTO recommendation (run_id, rec_id, dt_id, phase, window_start, window_end,
@@ -177,8 +180,16 @@ def write_recommendations(conn, drafts: list[RecommendationDraft], run_id: str) 
              psycopg2.extras.Json(d.evidence)),
         )
         n += cur.rowcount
+        if cur.rowcount:
+            created.append(d)
     conn.commit()
     cur.close()
+    for d in created:
+        webhook.notify("recommendation.created", run_id, {
+            "rec_id": d.rec_id, "dt_id": d.dt_id, "phase": d.phase,
+            "window": [d.window_start.isoformat(), d.window_end.isoformat()], "issue": d.issue,
+            "severity": d.severity, "residual_gap_kw": d.residual_gap_kw, "local_actions": d.local_actions,
+            "recommended_action": d.recommended_action, "evidence": d.evidence, "status": "open"})
     return n
 
 

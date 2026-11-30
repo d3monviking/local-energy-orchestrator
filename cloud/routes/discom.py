@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Response
 
-from cloud import db, explain
+from cloud import db, explain, webhook
 from eval.thermal import aging_step
 
 router = APIRouter()
@@ -92,6 +92,8 @@ async def advance_recommendation(run_id: str, rec_id: str) -> dict:
             "UPDATE recommendation SET status = $3, status_changed_at = now() WHERE run_id = $1 AND rec_id = $2",
             run_id, rec_id, next_status,
         )
+    recs = await recommendations_for_run(run_id)
+    webhook.notify("recommendation.status_changed", run_id, next(r for r in recs if r["rec_id"] == rec_id))
     return {"rec_id": rec_id, "status": next_status}
 
 
