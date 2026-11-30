@@ -30,7 +30,7 @@ import pandas as pd
 from cloud.jobs.day_ahead import run_id_for
 from gateway.network_model import build_pandapower_net
 from sim.field import Field
-from sim.loop import build_true_load, db_connect, run_day
+from sim.loop import Outage, build_true_load, db_connect, run_day
 from world.feeder import build_feeder, load_scenario
 from world.weather import fetch_scenario_weather, to_15min
 
@@ -50,6 +50,10 @@ def main() -> None:
     ap.add_argument("--date", default="2026-04-27", help="the first live day")
     ap.add_argument("--days", type=int, default=1)
     ap.add_argument("--wait-s", type=float, default=900.0, help="how long to wait for each cloud job")
+    ap.add_argument("--outage-ist", default=None, metavar="HH:MM,MINUTES",
+                    help="an unplanned upstream outage on the first day, e.g. 19:40,90")
+    ap.add_argument("--radio-dark", action="store_true",
+                    help="the sensors' radio is down from 15 min before the outage to 30 min after it: only the inverters can tell")
     args = ap.parse_args()
 
     scenario = load_scenario()
@@ -78,6 +82,20 @@ def main() -> None:
         conn.rollback()
         return out
 
+    def escalated(rid: str) -> bool:
+        c = conn.cursor()
+        c.execute("SELECT predicted_escalated_at IS NOT NULL FROM run WHERE run_id = %s", (rid,))
+        row = c.fetchone()
+        conn.rollback()
+        return bool(row and row[0])
+
+    def outage_card(rid: str) -> bool:
+        c = conn.cursor()
+        c.execute("SELECT 1 FROM recommendation WHERE run_id = %s AND issue = 'outage'", (rid,))
+        found = c.fetchone() is not None
+        conn.rollback()
+        return found
+
     first = date_cls.fromisoformat(args.date)
     for k in range(args.days):
         day = first + timedelta(days=k)
@@ -92,14 +110,30 @@ def main() -> None:
             wait_for(lambda: plan_state(run_id)[0] > 0 and plan_state(run_id)[0] == plan_state(run_id)[1],
                      f"approval of {run_id}", args.wait_s)
             print("  approved.", flush=True)
+            wait_for(lambda: escalated(run_id), f"the escalation of {run_id}'s plan to the DISCOM", args.wait_s)
+            print("  what the plan leaves out of limits has been escalated to the DISCOM.", flush=True)
         else:
             wait_for(lambda: plan_state(run_id)[0] > 0 and plan_state(run_id)[0] == plan_state(run_id)[1],
                      f"an approved plan for {run_id}", args.wait_s)
         nxt = run_id_for(day + timedelta(days=1))
+        outages, dark, o_start = (), None, None
+        if args.outage_ist and k == 0:
+            hhmm, minutes = args.outage_ist.split(",")
+            h, m = (int(x) for x in hhmm.split(":"))
+            o_start = d0 + pd.Timedelta(hours=h, minutes=m) - pd.Timedelta(hours=5, minutes=30)      # IST -> UTC
+            outages = (Outage(o_start, o_start + pd.Timedelta(minutes=int(minutes))),)
+            if args.radio_dark:
+                dark = (o_start - pd.Timedelta(minutes=15), o_start + pd.Timedelta(minutes=int(minutes) + 30))
+            print(f"  an unplanned outage is scripted for {args.outage_ist} IST (minutes) on {day}"
+                  + (", with the sensors' radio dark" if dark else ""), flush=True)
 
         def pace(t: pd.Timestamp, day=day, nxt=nxt, last=(k == args.days - 1)) -> None:
-            """Real time gives the cloud hours for its jobs; the simulated clock gives it seconds. Hold the world
-            at 14:15 until tomorrow's plan is drafted and at 18:15 until it is approved, as hours would have."""
+            """Real time gives the cloud hours for its jobs; the simulated clock gives it seconds. Hold the world at 14:15
+            until tomorrow's plan is drafted and at 18:15 until it is approved, as hours would have; and a moment after a
+            scripted outage begins, until the DISCOM's card for it exists (it should while the outage is still going)."""
+            if o_start is not None and t == o_start + pd.Timedelta(minutes=15):
+                wait_for(lambda: outage_card(run_id), f"an outage card for {run_id}", args.wait_s)
+                print(f"  the DISCOM has been told about the outage at {t} (15 min in), while it is still going.", flush=True)
             if last:
                 return
             if t == pd.Timestamp(day, tz="UTC") + pd.Timedelta(hours=14, minutes=15):
@@ -111,7 +145,7 @@ def main() -> None:
         print(f"\nplaying {day} as {run_id}: the gateway starts the day itself on the first tick", flush=True)
         run_day(conn, run_id, True, day, scenario, feeder, net, net_load, true_load, None, {}, devices,
                 np.random.default_rng(scenario["sim"]["seed"] + 100), live_driven=True, fresh_packs=(k == 0),
-                on_interval=pace)
+                on_interval=pace, outages=outages, radio_dark=dark)
         print(f"{run_id} played", flush=True)
 
 

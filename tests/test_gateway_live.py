@@ -178,6 +178,15 @@ def test_a_retry_is_not_blocked_by_time_that_went_backwards(live, monkeypatch):
     assert len(calls) > n
 
 
+def test_a_clock_that_steps_back_past_the_running_day_does_not_strand_the_gateway(live):
+    gw, calls, _ = live
+    gw._auto_day(U(8, 0, 0, d=28))                                                  # a box that booted with a wrong date: it runs 04-28
+    assert gw.run.plan_date == date(2026, 4, 28)
+    calls.clear()
+    gw._auto_day(U(14, 0, 0, d=26))                                                 # the clock is corrected, two days earlier
+    assert gw.stopped[-1] is False and calls[0][0] == "live-2026-04-26" and gw.run.plan_date == date(2026, 4, 26)
+
+
 def test_a_day_that_cannot_start_at_all_keeps_trying_without_raising(live):
     gw, calls, outcome = live
     outcome["control"] = False
@@ -267,3 +276,17 @@ def test_a_sensor_event_asks_the_system_clock_for_a_tick(gw, monkeypatch):
     assert gw._event_pending is True
     gw._clear_event()
     assert gw._event_pending is False
+
+
+def test_the_gateway_asks_the_broker_to_queue_sensor_messages_for_it_but_not_clock_ticks():
+    asked = []
+
+    class Client:
+        def subscribe(self, topics):
+            asked.extend(topics)
+
+    gw = svc.Gateway.__new__(svc.Gateway)
+    gw._on_connect(Client(), None, None, 0)
+    qos = dict(asked)
+    assert qos[svc.TOPIC_UPLINK] == 1 and qos[svc.TOPIC_EVENT] == 1                  # a fact missed is a fact lost
+    assert qos[svc.TOPIC_TICK] == 0                                                  # an old tick is worse than none

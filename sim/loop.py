@@ -193,6 +193,7 @@ def run_day(
     live_driven: bool = False,
     fresh_packs: bool = True,
     on_interval=None,
+    radio_dark: tuple[pd.Timestamp, pd.Timestamp] | None = None,
 ) -> dict:
     """One simulated day, with every LEO decision made by the edge gateway.
 
@@ -324,16 +325,19 @@ def run_day(
             b = cuts[k + 1] if k + 1 < len(cuts) else ts
             if leo_enabled and notice is not None and a == notice.notice_ts:
                 devices.relay_notice(notice.notice_ts, notice.start, notice.end, notice.reason)
+            # `radio_dark`: the sensors' radio is down for this span (their gateway lost power, a storm): they say nothing,
+            # while the inverters, wired, still see the grid come and go.
+            radio_ok = radio_dark is None or not (radio_dark[0] <= a < radio_dark[1])
             for o in outages:
                 if a in (o.start, o.end):
                     back = a == o.end
                     for p in o.phases:
                         devices.set_grid(p, back)
                     for s in sensors:
-                        if s.phase in o.phases:
+                        if s.phase in o.phases and radio_ok:
                             devices.power_event(s, a, "power_restore" if back else "power_fail",
                                                 None if back else prev_v.get(s.id))
-            if a == start:
+            if a == start and radio_ok:
                 for s in sensors:
                     tripped_far = s.placement == "far_end" and state.trip_until[s.phase] is not None
                     supply = phase_up(s.phase, a) and not tripped_far

@@ -366,8 +366,85 @@ def s_events_while_down():
     b.stop(); cleanup()
 
 
+def s_radio_dead():
+    print("S15 the radio sensors say nothing and the grid fails: the wired inverters alone must detect it")
+    seed(); b = Bus(); start_run()
+    inv = Inverters("localhost", 5020, {"R": 1, "Y": 2, "B": 3})
+    for u in (1, 2, 3):
+        inv.write(u, 40104, 1)                                   # the grid is at the inverters' terminals
+    assert b.tick(13, 0) and b.tick(13, 15)
+    check("normal before the failure", state()["run"]["mode"] == "normal")
+    for u in (1, 2, 3):
+        inv.write(u, 40104, 0)                                   # the grid fails; no sensor message is sent, none ever is here
+    b.tick(13, 30)
+    check("one reading alone is not believed (a glitch is possible)", state()["run"]["mode"] == "normal")
+    b.tick(13, 45)
+    s = state()["run"]
+    check("the second confirms it: backup mode, all three phases, no sensor involved", s["mode"] == "backup" and sorted(s["islanded"]) == ["B", "R", "Y"], str(s["mode"]) + str(s["islanded"]))
+    check("the gateway reports which signal told it", all(not v for v in s["inverter_grid"].values()), str(s["inverter_grid"]))
+    for u in (1, 2, 3):
+        inv.write(u, 40104, 1)
+    b.tick(14, 0)
+    s = state()["run"]
+    check("when the grid returns it sees that too, with no sensor to say so", s["islanded"] == [] and s["mode"] in ("restoration", "normal"), str(s["mode"]))
+    requests.post(G + "/runs/stop", timeout=60); time.sleep(1)
+    c = db(); cur = c.cursor()
+    cur.execute("SELECT payload->'detected_by' FROM event WHERE run_id=%s AND kind='grid_loss'", (RUN,)); detected = cur.fetchone(); c.close()
+    check("the record says it was the inverters", detected is not None and all(x.startswith("INV-") for x in detected[0]), str(detected))
+    b.stop(); cleanup()
+
+
+def s_notice_while_link_cut():
+    print("S16 a planned cut is posted to the cloud while the gateway's link is cut: it picks it up when the link returns")
+    seed(); b = Bus(); start_run(); assert b.tick(13, 0)
+    c = db(); cur = c.cursor(); cur.execute("DELETE FROM shedding_notice"); c.commit()
+    requests.post(G + "/link", json={"up": False})
+    r = requests.post(C + "/api/discom/notices/load-shedding", json={
+        "start": "2026-04-27T15:00:00+00:00", "end": "2026-04-27T17:00:00+00:00", "reason": "chaos test",
+        "notice_ts": "2026-04-27T13:00:00+00:00", "source": "operator"})
+    check("the cloud accepts it", r.status_code == 200, r.text[:100])
+    nid = r.json()["id"]
+    time.sleep(14)
+    check("cut off, the gateway cannot have it yet", state()["run"]["mode"] == "normal")
+    requests.post(G + "/link", json={"up": True})
+    check("link back: it applies it (reserve raised, pre-outage mode)", wait(lambda: state()["run"]["mode"] == "pre_outage", 40), state()["run"]["mode"])
+    check("and the DISCOM can see the gateway confirmed it", wait(lambda: requests.get(C + "/api/discom/notices").json()[0]["gateway"]["acked_at"] is not None, 30))
+    requests.post(f"{C}/api/discom/notices/{nid}/cancel", json={})
+    check("cancelled: it stands the reserve down", wait(lambda: state()["run"]["mode"] == "normal", 40), state()["run"]["mode"])
+    check("and confirms that too", wait(lambda: requests.get(C + "/api/discom/notices").json()[0]["gateway"]["cancel_acked_at"] is not None, 30))
+    cur.execute("DELETE FROM shedding_notice"); c.commit(); c.close()
+    b.stop(); requests.post(G + "/runs/stop", timeout=60); cleanup()
+
+
+def s_heartbeat_alarm():
+    print("S17 the gateway goes silent: an alarm is raised for the operator, and cleared when it returns")
+    from datetime import datetime, timezone
+    from cloud import ops
+    ops.SILENT_AFTER_S = 25.0
+    c = db(); cur = c.cursor(); cur.execute("DELETE FROM ops_alarm"); cur.execute("DELETE FROM gateway_heartbeat"); c.commit()
+    check("the gateway reports in (every minute)", wait(lambda: requests.get(C + "/api/ops/gateways").json() != [], 90, 2))
+    g = requests.get(C + "/api/ops/gateways").json()[0]
+    check("with how long ago it last did", g["silent_s"] < 80, f"{g['silent_s']}s")
+    ops.check_gateways(c, datetime.now(timezone.utc))
+    check("no alarm while it is reporting", requests.get(C + "/api/ops/alarms").json() == [])
+    docker("stop", "gw")
+    wait(lambda: requests.get(C + "/api/ops/gateways").json()[0]["silent_s"] > 30, 90, 2)
+    ops.check_gateways(c, datetime.now(timezone.utc))
+    al = requests.get(C + "/api/ops/alarms").json()
+    check("silence raises one alarm the console can show", len(al) == 1 and al[0]["subject"] == "gw-01", str(al)[:150])
+    ops.check_gateways(c, datetime.now(timezone.utc))
+    check("and only one", len(requests.get(C + "/api/ops/alarms").json()) == 1)
+    docker("start", "gw")
+    wait(gw_ready, 60)
+    check("it comes back and reports again", wait(lambda: requests.get(C + "/api/ops/gateways").json()[0]["silent_s"] < 30, 120, 2))
+    ops.check_gateways(c, datetime.now(timezone.utc))
+    check("the alarm clears", requests.get(C + "/api/ops/alarms").json() == [])
+    cur.execute("DELETE FROM ops_alarm"); c.commit(); c.close()
+
+
 ALL = (s_pg_stop, s_pg_pause, s_kill, s_inverter, s_meters, s_mqtt, s_junk, s_corrupt, s_gap, s_killdb_during_drain,  # noqa: F821
-       s_hung_mid_flush, s_withdraw_offline, s_flood_qos1, s_events_while_down)  # noqa: F821
+       s_hung_mid_flush, s_withdraw_offline, s_flood_qos1, s_events_while_down, s_radio_dead, s_notice_while_link_cut,  # noqa: F821
+       s_heartbeat_alarm)
 
 
 def main() -> int:

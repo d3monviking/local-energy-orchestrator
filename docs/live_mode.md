@@ -61,11 +61,40 @@ fixed and covered by tests (`tests/test_gateway_live.py`, `tests/test_scheduler.
 The system clock path (`GATEWAY_CLOCK=system`) is tested with a fake clock (`gateway/clock.py`); it has not been run
 for a real quarter-hour against real sensors.
 
+## Telling the DISCOM and the operator (the live side of escalation)
+
+Run by the scheduler (`cloud/escalation.py`, `cloud/webhook.py`, `cloud/ops.py`); how a recommendation reaches the DISCOM, when,
+and how it is not lost is in `contracts/api_discom.md`. In short:
+
+* **The plan, once approved:** the day-ahead job runs the feeder model again with the planned battery dispatch applied; whatever
+  still leaves a phase out of limits for an hour or more is raised as a recommendation hours ahead, with `evidence.basis: predicted`.
+* **An unplanned outage:** a card the moment the gateway records it, updated once when power returns. A planned cut is not reported
+  back to the DISCOM that scheduled it.
+* **Voltage the sensors read out of limits for an hour:** raised, or, if a prediction already covers it, that card is updated to say
+  it came true.
+* **The push to the DISCOM's own system** is a database queue: written in the same transaction as the recommendation, retried for
+  72 hours, in order, signed, with an idempotency key; the dashboard shows each card's delivery status.
+* **A gateway that stops reporting** raises an alarm in the operator console (and on `LEO_OPS_WEBHOOK_URL`); the gateway writes a
+  heartbeat every minute it can reach the cloud.
+
+## What reaches the gateway from the DISCOM
+
+Only a planned cut. `POST /api/discom/notices/load-shedding` (or the "Planned cuts" panel on the DISCOM Reliability page) stores it;
+the gateway pulls it every few seconds while its link is up, applies it (pre-outage mode, battery reserve raised), and confirms,
+which the DISCOM sees. A notice posted while the link is down is applied when it returns; a cancellation stands the reserve down.
+Pulling means the gateway need not be reachable from the cloud.
+
+## Knowing the grid has gone
+
+Two independent signals: the radio sensors, and the inverters' own wired grid-present reading (polled every 10 s in live mode,
+and on every control tick). Either can detect an outage; a sensor on the same phase agreeing makes the inverter believed at once,
+otherwise it must be seen twice in a row. If the sensors' radio is down, or their gateway has lost power, the inverters alone detect
+the outage and its end.
+
 ## What is still not live
 
 * The data provider is the simulated world: real meter history and a weather forecast service are not connected, and
   the model is retrained only when the provider is loaded (no weekly retrain).
-* The alert job runs in the scheduler; DISCOM escalation (recommendations and the webhook) is still computed after the
-  fact, not triggered live. See the work plan.
-* Nothing consumes the gateway's heartbeat yet, so no one is alerted if it stops.
+* The scheduler runs on the host here (it needs the simulation's data provider); in a deployment it is a service of its own.
+* Cloud database backups are not designed: records are safe in transit, not yet against the loss of the one database.
 * The gateway's REST endpoints, MQTT and the demo switches (`/link`, `/admin/simulate_restart`) are unauthenticated.

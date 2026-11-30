@@ -225,7 +225,9 @@ class Gateway:
 
     def _on_connect(self, client, userdata, flags, reason_code, properties=None) -> None:
         self.mqtt_connected = True
-        client.subscribe([(TOPIC_UPLINK, 1), (TOPIC_EVENT, 1), (TOPIC_TICK, 1)])
+        # Sensor messages are queued by the broker while this gateway is down (QoS 1): each is a fact it must not miss. Clock
+        # ticks are not (QoS 0): only the latest matters, and a replay of hours of old ticks would be worse than none.
+        client.subscribe([(TOPIC_UPLINK, 1), (TOPIC_EVENT, 1), (TOPIC_TICK, 0)])
         log.info("MQTT connected to %s:%s", MQTT_HOST, MQTT_PORT)
 
     def _on_message(self, client, userdata, msg) -> None:
@@ -649,7 +651,13 @@ class Gateway:
                 self._stop_run(drain=False)         # its closing tick has been processed (or never will be); do not wait for the cloud
                 run = None
             if run is not None and run.plan_date > today:
-                return
+                # The clock now says an earlier day than the one this gateway was running: it was set wrong (a box that booted
+                # with a stale or future time) or has been stepped back. Time is the one thing the gateway cannot do without:
+                # drop that day and start the one the clock now says, rather than ignore every tick until the calendar catches up.
+                log.warning("the clock reads %s, before the day this gateway was running (%s): starting %s instead",
+                            now.isoformat(), run.plan_date, today)
+                self._stop_run(drain=False)
+                run = None
             if run is None or (not run.control and run.plan_date == today):
                 if self._waited(self._last_day_try, now, AUTO_DAY_RETRY_S):
                     self._last_day_try = now
