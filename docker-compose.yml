@@ -17,6 +17,9 @@ services:
   mosquitto:
     image: eclipse-mosquitto:2
     ports: ["1883:1883"]
+    volumes:
+      - ./contracts/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mqttdata:/mosquitto/data
 
   clock:
     build: { context: ., dockerfile: sim/Dockerfile }
@@ -88,3 +91,4 @@ services:
 volumes:
   pgdata:
   gwdata:
+  mqttdata:

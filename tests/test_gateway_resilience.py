@@ -4,66 +4,14 @@ only the physical devices (Modbus) are stubs."""
 
 import json
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import timedelta
 
-import pandas as pd
 import pytest
 
 import gateway.service as svc
-from gateway.controller import BlockSpec, Controller
-from gateway.ingest import IngestError, Ingestor
+from gateway.ingest import IngestError
 from tests.conftest import drop_run, open_leo_test
-
-D = date(2026, 4, 27)
-D0 = datetime(2026, 4, 27, tzinfo=timezone.utc)
-T = lambda h, m=0: D0 + timedelta(hours=h, minutes=m)  # noqa: E731
-SENSORS = pd.DataFrame([
-    {"id": "SEN-BUSBAR-R", "bus_id": "B0", "phase": "R", "placement": "busbar", "dev_eui": "aaaa"},
-    {"id": "SEN-FAREND-R", "bus_id": "B9", "phase": "R", "placement": "far_end", "dev_eui": "bbbb"}])
-PREMISES = pd.DataFrame({"household_id": ["h1"], "phase": ["R"], "priority_class": [1], "max_current_a": [10.0]})
-
-
-class FakeDev:
-    def __init__(self, *a, **k):
-        self.idled, self.commands = [], []
-
-    def idle(self, p):
-        self.idled.append(p)
-
-    def command(self, p, kw, wd):
-        self.commands.append((p, kw))
-
-    def close(self):
-        pass
-
-
-@pytest.fixture
-def gw(tmp_path, monkeypatch):
-    monkeypatch.setattr(svc, "BUFFER_PATH", str(tmp_path / "b.sqlite"))
-    monkeypatch.setattr(svc, "Inverters", FakeDev)
-    monkeypatch.setattr(svc, "PremiseMeters", FakeDev)
-    return svc.Gateway()
-
-
-class Reg:   # the bits of a Registry that resume needs
-    unit_by_phase, meter_unit_by_household = {"R": 1, "Y": 2, "B": 3}, {"h1": 1}
-    sensors = SENSORS
-
-
-def running(gw):
-    ctl = Controller({p: BlockSpec(p, 60, 15) for p in "RYB"}, SENSORS, PREMISES, 250.0, 6.0, {p: 2e-4 for p in "RYB"})
-    ctl.start_day(D, {p: [10.0] * 96 for p in "RYB"})
-    gw.buffer.put_cache("start:k", {"registry": Reg(), "cached_at": time.time()})
-    gw.ingestor = Ingestor(SENSORS)
-    gw.run = svc.Run(run_id="r", plan_date=D, control=True, day_start=T(0), day_end=T(24), registry=Reg(),
-                     controller=ctl, plan_kw={p: [1.0] * 96 for p in "RYB"}, plan_run_id="r", start_key="start:k")
-    gw.run.inverters, gw.run.meters = FakeDev(), FakeDev()
-    return gw.run
-
-
-def up(eui, ts, supply=True):
-    return f"leo/sensor/{eui}/up", json.dumps({"devEUI": eui, "fCnt": 1, "object": {
-        "interval_s": 900, "batch_end": ts.isoformat(), "voltages_v": [240.0], "supply_present": supply}}).encode()
+from tests.gateway_fixtures import D, Reg, T, running, up
 
 
 # ---- restart mid-day -----------------------------------------------------------------

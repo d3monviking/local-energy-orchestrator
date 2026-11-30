@@ -8,6 +8,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
+pytest_plugins = ["tests.gateway_fixtures"]
+
 # the gateway module builds its local buffer when imported: keep it out of the working directory
 os.environ.setdefault("GATEWAY_BUFFER_PATH", os.path.join(__import__("tempfile").gettempdir(), "leo-test-gateway-buffer.sqlite"))
 

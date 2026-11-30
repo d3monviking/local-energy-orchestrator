@@ -165,3 +165,28 @@ never reads or writes the cloud while a day is running.
   "plan approval withdrawn" is recorded, and `/state` shows `halted`. If the plan is approved again it resumes
   from the plan. Offline, it cannot know, so a day may only be started from cached data up to
   `GATEWAY_CACHE_MAX_AGE_H` (48 h) old; an older cache is refused (503).
+
+### Fault tolerance: what was injected and what the gateway does (A7)
+
+Each row below was tested by actually causing the fault (live stack, or unit tests with the real classes).
+
+| Fault | What happens |
+|---|---|
+| Cloud link cut / Postgres stopped | Control continues; rows queue on disk; delivered in order afterwards, exactly once |
+| Postgres frozen (accepts nothing, answers nothing) | Control continues; a delivery stuck mid-query is abandoned after `GATEWAY_FLUSH_TIMEOUT_S` (60 s) and retried |
+| Database connections killed repeatedly during delivery | Every row arrives exactly once (inserts are repeat-safe) |
+| Gateway process killed (SIGKILL), cloud also down | Restarts, resumes the day from its checkpoint, keeps its unsent rows, delivers them later |
+| Local disk file corrupt at start | Set aside as `*.corrupt-<time>` (kept), readable rows salvaged, a fresh file started; the gateway still runs |
+| Local disk full or failing while running | Rows are kept in memory (bounded, telemetry shed first) and still delivered; a corrupt file is replaced in place; `/state` counts the failures |
+| Inverters unreachable | Ticks still acknowledged within ~1 s (a device that stops answering is not retried for 5 s); the controller still reacts to outages the sensors see; no telemetry or dispatch row is invented for the blind interval |
+| Backup meters unreachable | Same: ticks acknowledged, outage handling continues |
+| MQTT broker restarts | The gateway reconnects and resubscribes by itself |
+| Gateway down while sensors publish (QoS 1) | The broker holds the messages for its persistent session; delivered in order on return (`contracts/mosquitto.conf`: queue 100,000) |
+| Junk, floods, unknown devices on every topic | Rejected and counted; still ticking |
+| Clock ticks missing for hours | The gap is recorded as a gap (no dispatch row); it is never booked as one long interval of the last reading |
+| Late, duplicated or out-of-order sensor reports | Newest timestamp wins; a sensor clock ahead of the gateway's is rejected |
+| Plan withdrawn or rejected after the day began | Batteries held at 0 kW within ~5 s of the link being up; resumes if approved again; a cut-off gateway cannot know and says so |
+
+Known limits: a message that reaches the broker but not the gateway before it crashes is delivered again on return only
+if it was QoS 1; a sensor battery that dies, a stuck inverter that accepts commands but does not act, and a gateway
+whose own clock is wrong are not covered.

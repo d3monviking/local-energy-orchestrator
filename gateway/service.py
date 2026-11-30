@@ -95,6 +95,10 @@ def db_connect():
         host=os.environ.get("POSTGRES_HOST", "localhost"), port=int(os.environ.get("POSTGRES_PORT", "5432")),
         user=os.environ.get("POSTGRES_USER", "leo"), password=os.environ.get("POSTGRES_PASSWORD", "leo"),
         dbname=os.environ.get("POSTGRES_DB", "leo"), connect_timeout=3,
+        # a network that silently drops packets must not hang the uplink thread for minutes: give up on a
+        # dead connection after 15 s, and on a query that runs for 30 s
+        keepalives=1, keepalives_idle=10, keepalives_interval=5, keepalives_count=3,
+        tcp_user_timeout=15000, options="-c statement_timeout=30000",
     )
 
 
@@ -140,6 +144,7 @@ class Run:
     soc: dict = field(default_factory=dict)
     plan_run_id: str = ""
     start_key: str = ""                                # where the start-up bundle is cached (for resume)
+    blind_in_interval: bool = False                    # the inverters were unreachable for part of this interval
     halted: bool = False                               # the plan was withdrawn: hold the batteries at 0 kW
     halt_reason: str = ""
     supply_clock: SupplyClock = field(default_factory=SupplyClock)   # newest report wins, per sensor
@@ -167,7 +172,9 @@ class Gateway:
         self._worker.start()
         self.uplink.start()
         self.submit(self._resume)          # a gateway that restarted mid-day takes the day back over
-        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"leo-{GATEWAY_ID}")
+        # A persistent session: while this process is down or reconnecting, the broker keeps the QoS 1
+        # messages (sensor events, clock ticks) addressed to it and delivers them, in order, on return.
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"leo-{GATEWAY_ID}", clean_session=False)
         client.on_connect = self._on_connect
         client.on_disconnect = lambda *a, **k: setattr(self, "mqtt_connected", False)
         client.on_message = self._on_message
@@ -421,14 +428,24 @@ class Gateway:
 
     def _control_tick(self, run: Run, ts: datetime, seg_h: float) -> None:
         ctl = run.controller
+        if run.last_tick is not None and ts - run.last_tick > INTERVAL:
+            # Ticks were missed (gateway down, clock service stalled): the battery's power over the gap is
+            # unknown, so do not book it as one long interval of the latest reading. The interval gets no
+            # dispatch row, an honest gap.
+            log.warning("no clock tick between %s and %s: that interval is recorded as a gap", run.last_tick, ts)
+            seg_h = 0.0
+            run.blind_in_interval = True
         try:
             tel = {p: run.inverters.read_telemetry(p) for p in PHASES}
         except DeviceError as exc:
-            # Blind this tick: command nothing; the inverters ride their
-            # watchdog (last setpoint, then idle).
+            # Blind this tick: nothing can be commanded (the inverters ride their watchdog: last
+            # setpoint, then idle) and no telemetry or dispatch is recorded for it. Everything that
+            # does not need the inverters carries on: the sensors still show an outage, and the
+            # controller must still react to one and say so.
             log.error("inverter telemetry unavailable at %s: %s", ts, exc)
-            return
-        for p in PHASES:
+            tel = {}
+            run.blind_in_interval = True
+        for p in tel:
             t = tel[p]
             run.soc[p] = t.soc
             run.energy_kwh[p] = run.energy_kwh.get(p, 0.0) + t.power_kw * seg_h
@@ -442,7 +459,8 @@ class Gateway:
         if boundary:
             self._read_meters(run, ts)
 
-        out = ctl.on_tick(ts, run.soc)
+        soc = {p: run.soc.get(p, ctl.blocks[p].soc_min) for p in PHASES}   # last known; unknown counts as empty
+        out = ctl.on_tick(ts, soc)
         self._persist(run, out)
         run.islanded_in_interval |= set(ctl.islanded_phases())
 
@@ -453,7 +471,7 @@ class Gateway:
                 i, load_kw={p: ing.phase_load_kw(p, ts) for p in PHASES},
                 busbar_v_pu={p: ing.voltage_pu("busbar", p, nom) for p in PHASES},
                 far_end_v_pu={p: ing.voltage_pu("far_end", p, nom) for p in PHASES},
-                soc=run.soc)
+                soc=soc)
             for p, d in decisions.items():
                 if d.mode != "backup":
                     try:
@@ -463,11 +481,16 @@ class Gateway:
                 run.pending[p] = (float(run.plan_kw[p][i]), d)
             run.energy_kwh = {p: 0.0 for p in PHASES}
             run.islanded_in_interval = set(ctl.islanded_phases())
+            run.blind_in_interval = False       # a new interval starts clean
 
     def _finalize_interval(self, run: Run, ts_end: datetime) -> None:
         """The dispatch row for the interval that just ended: what was
         planned, what actually flowed (from the inverter's own telemetry),
-        the SoC it ended on, and why."""
+        the SoC it ended on, and why. An interval during which the inverters were unreachable gets no
+        row: the gateway did not see what flowed, and the record says so by having a gap."""
+        if run.blind_in_interval:
+            run.pending, run.blind_in_interval = {}, False
+            return
         for p, (planned_kw, d) in run.pending.items():
             mode = "backup" if p in run.islanded_in_interval else d.mode
             self._emit("dispatch", run_id=run.run_id, block_id=f"BATT-{p}", ts_end=ts_end, setpoint_kw=planned_kw,
@@ -511,7 +534,7 @@ class Gateway:
 
     CHECKPOINT_FIELDS = ("run_id", "plan_date", "control", "plan_kw", "last_tick", "pending", "energy_kwh",
                          "islanded_in_interval", "meter_kwh", "soc", "transition_ts", "supply_clock", "halted",
-                         "halt_reason", "plan_run_id", "start_key", "controller")
+                         "halt_reason", "plan_run_id", "start_key", "controller", "blind_in_interval")
 
     def _checkpoint(self, run: Run) -> None:
         """Save what a restarted gateway needs to carry on this day: the controller's state and the
@@ -535,7 +558,7 @@ class Gateway:
             return {"resumed": False, "why": f"checkpoint too old ({age_h:.1f} h)" if bundle else "start-up cache missing"}
         day_start = datetime.combine(st["plan_date"], datetime.min.time(), tzinfo=timezone.utc)
         run = Run(day_start=day_start, day_end=day_start + timedelta(days=1), registry=bundle["registry"],
-                  **{f: st[f] for f in self.CHECKPOINT_FIELDS})
+                  **{f: st[f] for f in self.CHECKPOINT_FIELDS if f in st})   # older checkpoints lack newer fields
         if run.control:     # reconnect to the devices without touching their state: they kept running meanwhile
             run.inverters = Inverters(INVERTER_HOST, INVERTER_PORT, run.registry.unit_by_phase)
             run.meters = PremiseMeters(METER_HOST, METER_PORT, run.registry.meter_unit_by_household)
@@ -626,6 +649,8 @@ class Gateway:
                 "rows_delivered": self.uplink.delivered, "rows_rejected": self.buffer.dead_count(),
                 "rows_dropped_buffer_full": self.buffer.dropped, "buffer_limit_rows": self.buffer.max_rows,
                 "last_error": self.uplink.last_error,
+                "local_write_failures": self.buffer.write_failures, "rows_lost_memory_full": self.buffer.mem_lost,
+                "buffer_recovered_from": self.buffer.recovered_from, "rows_salvaged": self.buffer.salvaged,
             },
             "last_error": self.last_error,
         }

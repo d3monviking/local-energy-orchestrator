@@ -8,6 +8,8 @@ the mocks' simulation hooks.
 from __future__ import annotations
 
 import logging
+import os
+import time
 from dataclasses import dataclass
 
 from pymodbus.client import ModbusTcpClient
@@ -29,27 +31,48 @@ class DeviceError(RuntimeError):
     pass
 
 
+# After a device stops answering, calls fail at once for this long instead of each waiting out the
+# network timeout: a dead inverter must not make every control tick (and the sensors queued behind
+# it) wait seconds per phase.
+RETRY_AFTER_S = float(os.environ.get("DEVICE_RETRY_S", "5"))
+
+
 class _Link:
     def __init__(self, host: str, port: int, name: str):
         self.host, self.port, self.name = host, port, name
         self.client = ModbusTcpClient(host, port=port, timeout=3)
+        self._down_until = 0.0
 
     def _ensure(self) -> None:
         if not self.client.connected and not self.client.connect():
             raise DeviceError(f"{self.name}: cannot connect to {self.host}:{self.port}")
 
+    def _call(self, what: str, fn):
+        """Every failure of the device or the link becomes a DeviceError, never a library exception."""
+        left = self._down_until - time.monotonic()
+        if left > 0:
+            raise DeviceError(f"{self.name}: unreachable, next attempt in {left:.0f}s")
+        try:
+            self._ensure()
+            rr = fn()
+        except DeviceError:
+            self._down_until = time.monotonic() + RETRY_AFTER_S
+            raise
+        except Exception as exc:        # connection reset, timeout, closed socket, malformed frame...
+            self.client.close()
+            self._down_until = time.monotonic() + RETRY_AFTER_S
+            raise DeviceError(f"{self.name}: {what}: {type(exc).__name__}: {exc}") from exc
+        if rr.isError():                # the device answered with an error: it is alive, do not back off
+            raise DeviceError(f"{self.name}: {what} failed: {rr}")
+        return rr
+
     def write(self, unit: int, address: int, value: int) -> None:
-        self._ensure()
-        rr = self.client.write_register(address=address, value=to_unsigned16(value), device_id=unit)
-        if rr.isError():
-            raise DeviceError(f"{self.name} unit {unit}: write {address} failed: {rr}")
+        self._call(f"unit {unit} write {address}",
+                   lambda: self.client.write_register(address=address, value=to_unsigned16(value), device_id=unit))
 
     def read(self, unit: int, address: int, count: int) -> list[int]:
-        self._ensure()
-        rr = self.client.read_holding_registers(address=address, count=count, device_id=unit)
-        if rr.isError():
-            raise DeviceError(f"{self.name} unit {unit}: read {address} failed: {rr}")
-        return rr.registers
+        return self._call(f"unit {unit} read {address}",
+                          lambda: self.client.read_holding_registers(address=address, count=count, device_id=unit)).registers
 
     def close(self) -> None:
         self.client.close()
