@@ -40,6 +40,12 @@ PHASES = ("R", "Y", "B")
 #            what is left of the window (the original behaviour, kept for comparison).
 #   hybrid   follow the schedule; question it only when it is no longer sound, and then move each setpoint by
 #            a bounded amount toward the re-solved one, saying why (rule_triggered).
+# The inverters report, over their wired Modbus link, whether grid voltage is at their terminals. That is a second,
+# independent way to know the grid has gone, for when the radio sensors cannot say (their gateway has lost power, a storm
+# has dropped their messages). Alone it must be seen this many times in a row before it is believed; with a sensor on the
+# same phase already reporting loss it is believed at once.
+INVERTER_CONFIRM = 2
+
 POLICIES = ("plan", "resolve", "hybrid")
 DEFAULT_POLICY = "hybrid"           # chosen from eval/policy_compare.py: docs/battery_plan_vs_live.md
 
@@ -253,7 +259,10 @@ class Controller:
         self.v_limit_pu = v_limit_pct / 100.0
         self.dvdp = {p: max(v, 1e-6) for p, v in dvdp.items()}
         self.mode = ModeState(mode="normal")
-        self.supply = {sid: True for sid in self.sensors["id"]}
+        self.supply = {sid: True for sid in self.sensors["id"]}     # what each sensor last reported about itself
+        self.inv_grid = {p: True for p in PHASES}                   # what the inverters say, once believed
+        self._inv_absent = {p: 0 for p in PHASES}
+        self._sensors_of = {p: list(self.sensors.loc[self.sensors["phase"] == p, "id"]) for p in PHASES}
         self.notice: Optional[_Notice] = None
         self.outage: Optional[_Outage] = None
         self.bias = {p: 0.0 for p in PHASES}
@@ -302,6 +311,41 @@ class Controller:
         if sensor_id in self.supply:
             self.supply[sensor_id] = present
 
+    def __setstate__(self, state: dict) -> None:
+        """A checkpoint written before the inverter signal existed still loads (a gateway upgraded mid-day)."""
+        self.__dict__.update(state)
+        self.__dict__.setdefault("inv_grid", {p: True for p in PHASES})
+        self.__dict__.setdefault("_inv_absent", {p: 0 for p in PHASES})
+        self.__dict__.setdefault("_sensors_of", {p: list(self.sensors.loc[self.sensors["phase"] == p, "id"]) for p in PHASES})
+
+    def set_inverter_grid(self, phase: str, present: bool) -> bool:
+        """One look at an inverter's own grid-present reading. Returns True if what the controller believes about that
+        phase's grid changed (so the outage logic should run now)."""
+        if present:
+            self._inv_absent[phase] = 0
+            if self.inv_grid[phase]:
+                return False
+            self.inv_grid[phase] = True
+            for sid in self._sensors_of[phase]:     # the busbar has supply again: whatever was down on its word is not
+                self.supply[sid] = True             # still, and a sensor still dark will say so in its next report
+            return True
+        self._inv_absent[phase] += 1
+        corroborated = any(not self.supply[sid] for sid in self._sensors_of[phase])
+        if self.inv_grid[phase] and (corroborated or self._inv_absent[phase] >= INVERTER_CONFIRM):
+            self.inv_grid[phase] = False
+            return True
+        return False
+
+    def _effective_supply(self) -> dict[str, bool]:
+        """The sensors' picture, with every sensor on a phase whose inverter has lost the grid counted as dark: the
+        busbar is upstream of them all."""
+        eff = dict(self.supply)
+        for p, ok in self.inv_grid.items():
+            if not ok:
+                for sid in self._sensors_of[p]:
+                    eff[sid] = False
+        return eff
+
     def islanded_phases(self) -> list[str]:
         return list(self.outage.phases) if self.outage else []
 
@@ -334,7 +378,7 @@ class Controller:
         picture, run Backup allocation, stage Restoration, and clear a
         Pre-outage whose cut window passed without one."""
         out = TickOutput()
-        picture = classify_outage(self.sensors, self.supply)
+        picture = classify_outage(self.sensors, self._effective_supply())
 
         if self.outage is None and picture is not None:
             cls, scope = picture
@@ -348,7 +392,7 @@ class Controller:
                 self.mode, tr = transition(self.mode, ts, grid_lost=True)
                 tr.reason = f"grid lost ({cause.replace('_', ' ')}, {scope})"
                 out.transitions.append(tr)
-                down = sorted(s for s, up in self.supply.items() if not up)
+                down = sorted(s for s, up in self.supply.items() if not up) + [f"INV-{p}" for p in PHASES if not self.inv_grid[p]]
                 out.events.append(EventRecord(ts, "grid_loss", scope, {"cause": cause, "detected_by": down,
                                                                        "expected_end": expected_end.isoformat()}))
                 allocations, limits, available_kwh = self._allocate(ts, soc)

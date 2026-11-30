@@ -97,6 +97,7 @@ AUTO_DAY = os.environ.get("GATEWAY_AUTO_DAY", "1" if CLOCK == "system" else "0")
 TICK_GRACE_S = float(os.environ.get("GATEWAY_TICK_GRACE_S", "30"))      # wait for the boundary's sensor uplinks
 C9_PERIOD_S = float(os.environ.get("GATEWAY_C9_PERIOD_S", "60"))        # outage logic cadence outside normal mode
 HEARTBEAT_S = float(os.environ.get("GATEWAY_HEARTBEAT_S", "60"))
+INVERTER_POLL_S = float(os.environ.get("GATEWAY_INVERTER_POLL_S", "10"))   # how often the inverters' own grid reading is looked at
 PREFETCH_FROM_UTC_HOUR = int(os.environ.get("GATEWAY_PREFETCH_FROM_UTC_HOUR", "18"))   # 23:30 IST: the plan is approved
 AUTO_DAY_RETRY_S = float(os.environ.get("GATEWAY_AUTO_DAY_RETRY_S", "60"))
 # How the battery relates to the approved plan: plan | resolve | hybrid (gateway/controller.py).
@@ -182,6 +183,8 @@ class Gateway:
         self._last_prefetch: Optional[datetime] = None
         self._last_auto_submit = 0.0
         self._last_heartbeat = 0.0
+        self._last_inv_poll = 0.0
+        self._poll_busy = False
         self.uplink = Uplink(self.buffer, db_connect, periodic=self._watch_plan, periodic_every_s=PLAN_CHECK_S)
         self._watch_conn = None
         self._worker = threading.Thread(target=self._work, name="gateway-worker", daemon=True)
@@ -498,6 +501,7 @@ class Gateway:
             run.blind_in_interval = True
         for p in tel:
             t = tel[p]
+            ctl.set_inverter_grid(p, bool(t.grid_present))     # the wired signal, beside the radio sensors (the tick runs the outage logic anyway)
             run.soc[p] = t.soc
             run.energy_kwh[p] = run.energy_kwh.get(p, 0.0) + t.power_kw * seg_h
             self._emit("battery_telemetry", run_id=run.run_id, block_id=f"BATT-{p}", ts=ts, soc=t.soc,
@@ -600,10 +604,36 @@ class Gateway:
                                             "run_id": run.run_id if run else None,
                                             "mode": (run.controller.mode.mode if run and run.controller else "shadow"),
                                             "cloud_rows_waiting": self.buffer.pending(), "halted": bool(run and run.halted)})
+        run = self.run
+        if (run is not None and run.control and run.controller is not None and not self._poll_busy
+                and mono - self._last_inv_poll >= INVERTER_POLL_S):
+            self._last_inv_poll = mono
+            self._poll_busy = True
+            self.submit(self._poll_inverters)
         if AUTO_DAY and not self._auto_day_busy and mono - self._last_auto_submit >= 5.0:
             self._last_auto_submit = mono
             self._auto_day_busy = True
             self.submit(self._auto_day, now)
+
+    def _poll_inverters(self) -> None:
+        """Look at what the inverters say about the grid, between ticks. The radio sensors can be silent for reasons that
+        have nothing to do with the grid (their own power, a storm); the inverters are wired. A change asks the clock for a
+        tick at once so the outage logic acts on it."""
+        try:
+            run = self.run
+            if run is None or run.controller is None or run.inverters is None:
+                return
+            changed = False
+            for p in PHASES:
+                try:
+                    t = run.inverters.read_telemetry(p)
+                except DeviceError:
+                    return                                   # cannot see them: nothing learned
+                changed |= run.controller.set_inverter_grid(p, bool(t.grid_present))
+            if changed:
+                self._event_pending = True
+        finally:
+            self._poll_busy = False
 
     def _auto_day(self, now: datetime) -> None:
         """Start, upgrade and end the gateway's days by itself (GATEWAY_AUTO_DAY): no one POSTs /runs/start."""
@@ -781,6 +811,7 @@ class Gateway:
                 "mode": run.controller.mode.mode if run.controller else "shadow",
                 "stale_supply_reports_ignored": run.supply_clock.stale,
                 "halted": run.halted, "halt_reason": run.halt_reason,
+                "inverter_grid": dict(run.controller.inv_grid) if run.controller else None,
                 "soc": run.soc, "islanded": run.controller.islanded_phases() if run.controller else [],
             },
             "ingest": None if ing is None else {
