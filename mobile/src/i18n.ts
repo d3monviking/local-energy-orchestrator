@@ -374,6 +374,24 @@ const en = {
   slide3Title: "Essentials stay on in a power cut",
   slide3Body: "The community battery keeps clinics, water pumps and schools running when the grid goes.",
 
+  // Shared replay clock (C-2)
+  followShared: "Follow the shared replay",
+  followSharedDesc: "Move through the day together with the operator console and DISCOM view.",
+  sharedClock: "Shared replay",
+  sharedPlaying: "Live replay",
+  sharedPaused: "Replay paused",
+  sharedWaiting: "Waiting for a day to be loaded",
+  sharedUnreachable: "Can't reach the shared replay",
+  play: "Play",
+  pause: "Pause",
+  speed: "Speed",
+  sharedControlsHint: "These move the replay for everyone watching. Choosing a day or a time below does too.",
+
+  paidSlots: "Paid time slots",
+  paidSlotsValue: "{n} × 15 min",
+
+  sharedDayHint: "These move the replay for everyone watching. To change the day, use the operator page or turn off Follow.",
+
   // States
   offline: 'Offline: showing saved data',
   offlineNoData: "Can't reach the LEO server",
@@ -739,6 +757,23 @@ const kn: Record<StringKey, string> = {
   slide2Body: "ಕೊಡುಗೆ ಸ್ವೀಕರಿಸಿ, ಪಂಪ್ ಅನ್ನು ಮಧ್ಯಾಹ್ನಕ್ಕೆ ಬದಲಿಸಿ ಅಥವಾ LEO ನಿಮ್ಮ AC ಹೊಂದಿಸಲಿ, ಮರುದಿನ ಬೆಳಿಗ್ಗೆ ಹಣ ಪಡೆಯಿರಿ.",
   slide3Title: "ಕಡಿತದಲ್ಲೂ ಅಗತ್ಯ ಸೇವೆಗಳು ನಡೆಯುತ್ತವೆ",
   slide3Body: "ಗ್ರಿಡ್ ಹೋದಾಗ ಸಮುದಾಯ ಬ್ಯಾಟರಿ ಕ್ಲಿನಿಕ್, ನೀರಿನ ಪಂಪ್ ಮತ್ತು ಶಾಲೆಗಳನ್ನು ನಡೆಸುತ್ತದೆ.",
+
+  followShared: "ಹಂಚಿದ ಮರುಪ್ರದರ್ಶನವನ್ನು ಅನುಸರಿಸಿ",
+  followSharedDesc: "ಆಪರೇಟರ್ ಕನ್ಸೋಲ್ ಮತ್ತು ಡಿಸ್ಕಾಮ್ ನೋಟದೊಂದಿಗೆ ದಿನವನ್ನು ಒಟ್ಟಿಗೆ ನೋಡಿ.",
+  sharedClock: "ಹಂಚಿದ ಮರುಪ್ರದರ್ಶನ",
+  sharedPlaying: "ನೇರ ಮರುಪ್ರದರ್ಶನ",
+  sharedPaused: "ಮರುಪ್ರದರ್ಶನ ನಿಲ್ಲಿಸಲಾಗಿದೆ",
+  sharedWaiting: "ದಿನ ಆಯ್ಕೆಯಾಗುವವರೆಗೆ ಕಾಯಲಾಗುತ್ತಿದೆ",
+  sharedUnreachable: "ಹಂಚಿದ ಮರುಪ್ರದರ್ಶನ ತಲುಪಲಾಗುತ್ತಿಲ್ಲ",
+  play: "ಆರಂಭಿಸಿ",
+  pause: "ನಿಲ್ಲಿಸಿ",
+  speed: "ವೇಗ",
+  sharedControlsHint: "ಇವು ನೋಡುತ್ತಿರುವ ಎಲ್ಲರಿಗೂ ಮರುಪ್ರದರ್ಶನವನ್ನು ಬದಲಿಸುತ್ತವೆ. ಕೆಳಗೆ ದಿನ ಅಥವಾ ಸಮಯ ಆರಿಸಿದರೂ ಹಾಗೆಯೇ.",
+
+  paidSlots: "ಪಾವತಿಸಿದ ಸಮಯದ ಭಾಗಗಳು",
+  paidSlotsValue: "{n} × 15 ನಿಮಿಷ",
+
+  sharedDayHint: "ಇವು ನೋಡುತ್ತಿರುವ ಎಲ್ಲರಿಗೂ ಮರುಪ್ರದರ್ಶನವನ್ನು ಬದಲಿಸುತ್ತವೆ. ದಿನ ಬದಲಿಸಲು ಆಪರೇಟರ್ ಪುಟ ಬಳಸಿ ಅಥವಾ ಅನುಸರಣೆ ಆಫ್ ಮಾಡಿ.",
 
   offline: 'ಆಫ್‌ಲೈನ್: ಉಳಿಸಿದ ಮಾಹಿತಿ',
   offlineNoData: 'LEO ಸರ್ವರ್ ತಲುಪಲಾಗುತ್ತಿಲ್ಲ',

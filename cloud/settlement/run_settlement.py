@@ -6,7 +6,8 @@ Build Specification v1.0 §12.1, §12.6.
 Settles one recorded day: DR incentives and Stream 1/2 from the 'normal'
 run's meter_interval + dispatch rows, backup fees from the 'outage'
 run's premise_meter rows, sized against a revenue-derived payout budget
-(§12.2), written as `ledger` rows — this is what the Day 4 gate means by
+(§12.2): DR in full, Stream 1/2 from 1/365 of the year's pool that DR
+leaves (eval/results/econ_year.json), written as `ledger` rows — this is what the Day 4 gate means by
 "an outage day settles into ledger rows the next simulated morning."
 
 Cold-start simplification, stated plainly rather than silently assumed:
@@ -44,6 +45,29 @@ ALPHA = _ECON["operator"]["alpha"]
 CAPACITY_RS_PER_KW_YEAR = _ECON["dfpo"]["payment_rs_per_kw_year"]
 EVENING_ENERGY_RS_PER_KWH = _ECON["dfpo"]["evening_energy_rs_per_kwh"]
 PUMP_FEE_RS_PER_MONTH = _ECON["smart_dr"]["pump_fee_rs_per_month"]
+
+# The pooled streams' budget is a year's, not a day's. eval/sweep.py +
+# eval/economics.py size the year for the recommended design: revenue R,
+# budget alpha*R, DR paid first from it. Stream 1/2 share what DR leaves,
+# 1/365 of it per settled day, so one event day's AC payments can't use
+# up the pool (they did when the budget was the day's own revenue: a
+# Rs 0 day for every solar and battery payment). The file is the sweep's
+# output and not in git; without it, fall back to the single-day proxy.
+ECON_YEAR_PATH = Path(__file__).resolve().parents[2] / "eval" / "results" / "econ_year.json"
+
+
+def annual_stream_pool_paise() -> int | None:
+    """What a year's payout budget leaves for Stream 1/2 after DR, in
+    paise, for the recommended design; None if the sweep hasn't been run."""
+    import json
+    try:
+        econ = json.loads(ECON_YEAR_PATH.read_text())
+        arm = next(r for r in econ["results"] if r["config"] == econ["recommended"])
+    except (OSError, ValueError, StopIteration, KeyError):
+        return None
+    budget_rs = float(arm["operator"]["budget"])
+    dr_rs = float(arm["households"]["dr_incentives_rs"])
+    return max(0, round((budget_rs - dr_rs) * 100))
 
 
 def _evening_peak_kva(conn, run_id: str) -> float:
@@ -216,14 +240,23 @@ def settle_normal_day(conn, plan_date: date_cls, feeder_phase_by_hhid: dict[str,
     dfpo_paise = capacity_paise + energy_paise
     print(f"contract: {peak_cut_kw:.1f} kW peak cut -> capacity {capacity_paise}p, "
           f"{evening_kwh:.1f} evening kWh -> energy {energy_paise}p")
-    monthly_revenue_paise = dfpo_paise  # single-day proxy; see module docstring
-    budget_paise = compute_payout_budget(monthly_revenue_paise, alpha=ALPHA)
+    monthly_revenue_paise = dfpo_paise  # the day's own revenue, kept for period_revenue and the fallback
 
     claims = pd.concat([stream1, stream2], ignore_index=True) if len(stream1) or len(stream2) else pd.DataFrame(
         columns=["household_id", "date", "entry_type", "amount_paise"]
     )
-    scaled_claims, scaling_factor = scale_claims_to_budget(claims, dr_incentives_paise, budget_paise)
-    print(f"revenue={monthly_revenue_paise}p budget={budget_paise}p scaling_factor={scaling_factor:.3f}")
+    annual_pool = annual_stream_pool_paise()
+    if annual_pool is not None:
+        # DR is paid in full (contractual) and already counted in the
+        # annual pool, so the day's share goes to Stream 1/2 alone.
+        budget_paise = round(annual_pool / 365)
+        scaled_claims, scaling_factor = scale_claims_to_budget(claims, 0, budget_paise)
+        print(f"Stream 1/2 budget: 1/365 of the annual pool {annual_pool}p = {budget_paise}p, scaling_factor={scaling_factor:.3f}")
+    else:
+        budget_paise = compute_payout_budget(monthly_revenue_paise, alpha=ALPHA)
+        scaled_claims, scaling_factor = scale_claims_to_budget(claims, dr_incentives_paise, budget_paise)
+        print(f"WARNING: {ECON_YEAR_PATH} not found (run eval/sweep.py + eval/economics.py); "
+              f"single-day budget: revenue={monthly_revenue_paise}p budget={budget_paise}p scaling_factor={scaling_factor:.3f}")
 
     writer = LedgerWriter()
     if len(incentives_df):
