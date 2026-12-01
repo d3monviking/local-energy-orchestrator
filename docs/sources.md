@@ -28,6 +28,17 @@ asserted by an AI answer with no source we could open; do not cite. Checked 2026
 | Losses | same audit | BESCOM overall T&D loss 9.28%, AT&C loss 13.4% for FY2022-23. Hoskote division: input 1,483.4 MU, T&D loss 12.79%, collection efficiency 92.96%, AT&C loss 18.93% (Whitefield: 5.59% and 6.34%). |
 | Transformer metering by division | same audit, Annexure 9 | counts of transformers by division (for example Whitefield 3,636). No kVA ratings or per-transformer loading. |
 
+### BESCOM monthly "Distribution Transformers" workbooks (downloaded from the BESCOM transformer page by the project owner, kept in `arch/`)
+
+Files `arch/media_to_upload1787826120.xlsx` (March 2026 sheets) and `arch/media_to_upload1787828460.xlsx` (July 2026 sheets); each is BESCOM's own workbook with older months left in it. Read directly with openpyxl.
+
+| figure | sheet | what it says |
+|---|---|---|
+| Failures by division, FY2025-26 | "March-26 district": *District wise Distribution Transformer failure details of March-2026* | columns: existing transformers at end of March 2026, failed in the month, cumulative failed, cumulative failure rate. **BESCOM total 562,189 existing, 38,062 failed, 6.77%.** Bangalore Urban (15 divisions): 87,198 existing, 2,106 failed, **2.42%** (HSR 1.00%, Whitefield 2.20%, Kengeri 3.42%, Chandapura 4.35%). Bangalore Rural: 42,677 existing, 2,970 failed, **6.96%**; **Hosakote division 21,945 existing, 1,437 failed, 6.55%**; Nelamangala 7.39%. Rural districts 3.6% to 9.9%, highest Chitradurga 9.91% (Hiriyur 12.0%). |
+| Existing stock by capacity, Jan 2019 | "Jan MD": *Division wise and capacity wise distribution transformers existing as at the end of Jan-19* (the only stock-by-rating sheet in the workbooks) | BESCOM 339,307 in total: 25 kVA about 189,000 (56%), 63 kVA 60,400, 100 kVA 56,700, 250 kVA 23,400, 500 kVA 5,300. **Hosakote division 14,044: 25 kVA 6,573; 63 kVA 3,657; 100 kVA 2,848; 250 kVA 706; 500 kVA 199; 200 kVA 54.** Whitefield (urban) 2,583, mostly 250 kVA (1,101), 100 kVA (627), 500 kVA (492). Seven years old: Hosakote division has since grown to 21,945. |
+
+Not usable: the sheet "March-26" and its July counterpart are titled *installed during the month* but their totals equal the failure counts, and their column layout did not reconcile, so the by-capacity failure figures are not used.
+
 ## Search summary only (the page was not opened in full)
 
 | figure | source | what it says |
