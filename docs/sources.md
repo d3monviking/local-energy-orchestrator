@@ -39,6 +39,31 @@ Files `arch/media_to_upload1787826120.xlsx` (March 2026 sheets) and `arch/media_
 
 Not usable: the sheet "March-26" and its July counterpart are titled *installed during the month* but their totals equal the failure counts, and their column layout did not reconcile, so the by-capacity failure figures are not used.
 
+## KERC Tariff Order 2023 for BESCOM (FY24 ARR, FY22 APR): read in the PDFs
+
+Files: `arch/70511683892826.pdf` (Chapter 4, APR FY22, 67 pp.) and `arch/79731684127938.pdf` (Chapter 5, ARR FY24, 66 pp.), text extracted with `pdftotext -layout`. Both were read for the passages below only, not in full.
+
+| Figure | Value | Where |
+|---|---|---|
+| Domestic (LT-2a) consumption, FY22 | **68.41 kWh per installation per month** | Ch. 4, para on specific consumption |
+| Bhagya Jyoti / Kutir Jyoti installations using 40 units or less | 788,434 installations, 19.14 kWh/month each | Ch. 5, p. 113 |
+| Same scheme, over 40 units | 54,931 installations, 98.17 kWh/month (KERC adopts 80.29 on a monthly weighted basis) | Ch. 5, pp. 113-114 |
+| LT-2a domestic installations, FY24 approved | 9,680,700 | Ch. 5 consumer table |
+| Irrigation pump sets (IP sets, 10 HP and below), end FY22 | 984,387 installations; 6,351.44 MU; **6,563 kWh per pump per year (about 547 kWh/month)** | Ch. 4 IP set table |
+| IP sets approved FY24 | 1,043,427 | Ch. 5 consumer table |
+| Transformer failures | "35,987 failed transformers", 34,895 replaced by repaired units, 1,092 by new; buffer stock 7,560 | Ch. 4, BESCOM reply on faulty transformers |
+| Transformer centres to be smart-metered | 233,788 | Ch. 5 AMISP capex paragraph |
+| DTC metering and audit status (KERC's words) | "around 50% of DTCs are metered, in which only 40% of them are audited" | Ch. 5 |
+| Feeder analysis effect (367 feeders) | transformer failures 466 before, 221 after | Ch. 5, reliability table |
+
+Observations:
+- The domestic figure of 68 kWh/month is an average over all connections, and about 0.8 million of them are Bhagya Jyoti connections using 19 kWh. It is far below what a connected household that runs appliances uses. The slab-wise consumer distribution is not in these two chapters.
+- 35,987 failures against 478,361 transformers is 7.5%, in line with BESCOM's own table (6.8% to 8.0%). That confirms the failure rate from a second document.
+- An irrigation pump uses about 547 kWh/month, roughly eight average households. KERC's directives mention unauthorised IP sets being regularised, and BESCOM's failure table names unauthorised pump sets as a cause. Rural transformers carry load that sits outside the consumer count.
+- Only about half of transformers are metered, so a measured loading figure per transformer does not exist for BESCOM. We cannot cite one.
+
+Not found in these chapters: slab-wise domestic consumers, per-transformer loading, consumers per transformer by rating. Not read: Chapters 1-3, 6, the annexures, and the MESCOM order (a different utility, not our site).
+
 ## Search summary only (the page was not opened in full)
 
 | figure | source | what it says |
