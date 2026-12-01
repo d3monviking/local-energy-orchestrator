@@ -61,9 +61,32 @@ that deviates least.
   The stress scenarios are the informative columns, not a prediction of real forecast skill.
 * The one-hour timing shifts and the 25% biases are chosen stress tests, not measured error distributions.
 * Battery only: DR, voltage limits and outages are tested separately.
-* `eval/sweep.py` (the year-sampled economics) still runs the `resolve` policy, the one its published numbers were
-  produced with. `SWEEP_POLICY=hybrid` evaluates the default; the sweep should be re-run on it before the economics
-  are quoted for the hybrid.
+* `eval/sweep.py` (the year-sampled economics) now defaults to the gateway's policy; see the next section.
+
+## The year economics, re-run on the hybrid (`eval/sweep.py`, 84 sampled days, 12 configurations)
+
+Control first: the October sweep was re-run on today's code under the old `resolve` policy for the baseline and the recommended
+design, and reproduced the October results exactly (0 of 84 days differ on any metric), so what follows is purely the policy.
+
+| recommended design (3 × 60 kWh + automated DR) | October (re-solve) | hybrid | change |
+|---|---:|---:|---:|
+| verified peak reduction | 60.89 kW | 60.81 kW | −0.1% |
+| battery energy delivered | 44,911 kWh/yr | 44,349 kWh/yr | −1.3% |
+| equivalent full cycles per year | 336 | 332 | −1.2% |
+| evening peak, average (worst day) | 71.8 (108.5) kW | 71.9 (109.5) kW | +0.1 (+1.0) |
+| hours a year over the rating | 130.4 | 131.4 | +1.0 |
+| undervoltage customer-hours | 34,227 | 34,095 | −0.4% |
+| operator revenue | ₹4.79 L | ₹4.75 L | −0.8% |
+| operator net cash | ₹3.19 L | ₹3.16 L | −0.9% |
+| operator payback | 4.97 yr | 5.02 yr | +0.05 yr |
+| operator 10-year NPV | ₹1.10 L | ₹0.92 L | −16% |
+| DISCOM net (after paying the operator) | ₹38,890 | ₹39,557 | +1.7% |
+| combined 10-year value | ₹3.49 L | ₹3.35 L | −4% |
+
+The recommended design is the same, and still viable for the operator and the DISCOM. The hybrid moves about 1% less energy
+(it does not chase forecast noise), which costs about 1% of the energy payment and, because NPV is a small difference between large
+numbers, about ₹18,000 of the operator's 10-year NPV. Every configuration without a battery is identical to the October numbers.
+The price assumptions (`economics.yaml`) were not touched.
 
 ## On the recorded peak day (gateway, hybrid)
 

@@ -36,14 +36,14 @@ Results per 100 kVA transformer per year, for the recommended design (three 60 k
 | Metric | Without LEO | With LEO |
 |---|---|---|
 | Average evening peak at the transformer (rating ≈ 95 kW) | 129 kW | **72 kW** (−44%) |
-| Worst-day evening peak | 167 kW | **108 kW** |
-| Hours per year above the transformer's rating | 967 h | **130 h** |
+| Worst-day evening peak | 167 kW | **110 kW** |
+| Hours per year above the transformer's rating | 967 h | **131 h** |
 | Critical premises (clinic, water pump, school, shops) powered through outages | 0% | **100%** |
 | Expected transformer failure rate per year (IEEE C57.91 ageing) | 5.8% | **0.1%** |
-| Customer-hours of low voltage | 59,085 | **34,227** (−42%) |
-| Verified peak reduction for the DISCOM's flexibility obligation | — | **60.9 kW** |
-| DISCOM gross saving | — | **₹5.03 lakh/yr** |
-| Operator payback | — | **5.0 years** (10-year NPV ₹1.10 L) |
+| Customer-hours of low voltage | 59,085 | **34,095** (−42%) |
+| Verified peak reduction for the DISCOM's flexibility obligation | — | **60.8 kW** |
+| DISCOM gross saving | — | **₹5.00 lakh/yr** |
+| Operator payback | — | **5.0 years** (10-year NPV ₹0.92 L) |
 | Upfront cost to households | — | **₹0**, bills unchanged |
 
 ---
@@ -230,9 +230,9 @@ Every LEO decision in a recorded run is made by the running edge gateway (`gatew
 | Baseline (no LEO) | 129 | 167 | 0 | 0% | 5.8% | 967 | 59,085 | 11,890 |
 | LEO software + SMS DR, no storage | 129 | 166 | 1.4 | 0% | 5.1% | 967 | 59,137 | 11,882 |
 | LEO software + automated DR, no storage | 116 | 145 | 19.7 | 0% | 1.8% | 951 | 47,023 | 11,290 |
-| LEO, 3 × 15 kWh blocks | 108 | 150 | 20.5 | 87% | 2.0% | 937 | 54,219 | 11,550 |
-| LEO, 3 × 60 kWh, 15 kW inverters | 83 | 119 | 47.5 | 100% | 0.2% | 266 | 44,991 | 10,855 |
-| **LEO, 3 × 60 kWh + automated DR (recommended)** | **72** | **108** | **60.9** | **100%** | **0.1%** | **130** | **34,227** | **10,360** |
+| LEO, 3 × 15 kWh blocks | 108 | 155 | 21.2 | 87% | 1.9% | 939 | 54,213 | 11,551 |
+| LEO, 3 × 60 kWh, 15 kW inverters | 83 | 119 | 47.5 | 100% | 0.2% | 268 | 44,954 | 10,859 |
+| **LEO, 3 × 60 kWh + automated DR (recommended)** | **72** | **110** | **60.8** | **100%** | **0.1%** | **131** | **34,095** | **10,366** |
 
 Other headline results for the recommended design:
 
@@ -250,7 +250,7 @@ Other headline results for the recommended design:
   <br/><em>The intermittency bridge on the peak day: midday charging from rooftop solar, 20 pumps moved to 10:45, evening discharge across the peak, and the automated AC event with SMS offers.</em>
 </p>
 
-**Where storage matters and where DR matters:** automated DR alone cuts the evening peak by about 13 kW at very low capital cost; storage is what protects critical premises and the transformer; together they reach a 60.9 kW verified cut.
+**Where storage matters and where DR matters:** automated DR alone cuts the evening peak by about 13 kW at very low capital cost; storage is what protects critical premises and the transformer; together they reach a 60.8 kW verified cut.
 
 **What LEO does not do:** it cannot prevent upstream faults or load shedding, only prepare for them and protect registered premises — homes not on the backup circuit still lose supply. It cannot fix voltage drop along long lines from the transformer end; that is escalated to the DISCOM. The results come from a synthetic world calibrated to public data and Indian pilots (simulated SMS acceptance is 23% against Tata Power-DDL's 56%, deliberately conservative; automated AC events deliver ≈0.08 kW per customer, inside the 0.03–0.16 kW measured by the BYPL/AEEE pilot). Field validation is the first step of the roadmap.
 
@@ -275,31 +275,31 @@ Every price comes from a tariff order, market data, a regulator, a DISCOM report
 
 ### Operator P&L (per DT per year)
 
-Two-part contract: ₹2,000/kW-yr for 60.9 verified kW + ₹5.00 per verified evening kWh (50,630 kWh/yr).
+Two-part contract: ₹2,000/kW-yr for 60.8 verified kW + ₹5.00 per verified evening kWh (50,068 kWh/yr).
 
 | Line | ₹ per year |
 |---|---:|
 | DFPO capacity payment | 1.22 L |
-| Evening energy payment | 2.53 L |
-| Energy settlement on the operator's ToD connection | 87,264 |
+| Evening energy payment | 2.50 L |
+| Energy settlement on the operator's ToD connection | 86,601 |
 | Backup fees from critical premises | 16,733 |
-| **Revenue** | **4.79 L** |
-| Paid to households (DR first, then the pool) | −95,786 |
+| **Revenue** | **4.75 L** |
+| Paid to households (DR first, then the pool) | −95,058 |
 | Operating costs | −64,336 |
-| **Net cash** | **3.19 L** |
-| **Payback / 10-year NPV at 10%** | **5.0 years / ₹1.10 L** |
+| **Net cash** | **3.16 L** |
+| **Payback / 10-year NPV at 10%** | **5.0 years / ₹0.92 L** |
 
 ### DISCOM (per DT per year, vs no LEO)
 
 | Line | ₹ per year |
 |---|---:|
-| Evening power purchase avoided (hour-by-hour prices) | 3.52 L |
+| Evening power purchase avoided (hour-by-hour prices) | 3.50 L |
 | DFPO shortfall penalty avoided | 1.22 L |
-| Transformer failures avoided | 29,003 |
-| **Gross saving** | **5.03 L** (₹50.32 Cr across 1,000 overloaded DTs) |
-| Paid to the operator (capacity + energy + settlement) | −4.62 L |
+| Transformer failures avoided | 28,996 |
+| **Gross saving** | **5.00 L** (₹50.02 Cr across 1,000 overloaded DTs) |
+| Paid to the operator (capacity + energy + settlement) | −4.59 L |
 | Retail revenue lost to DR | −2,108 |
-| **Net after paying the operator** | **38,890** |
+| **Net after paying the operator** | **39,557** |
 
 <p align="center">
   <img src="docs/diagrams/05_money_flow.png" width="760" alt="Money flow"/>
@@ -308,7 +308,7 @@ Two-part contract: ₹2,000/kW-yr for 60.9 verified kW + ₹5.00 per verified ev
 
 ### Is there a deal?
 
-The operator breaks even at **₹4.56** per verified evening kWh and the DISCOM gains up to **₹5.77**; the ₹5.00 contract rate sits inside this **deal zone**, with a combined 10-year value of ₹3.49 L. Smaller batteries and SMS-only DR do not close.
+The operator breaks even at **₹4.63** per verified evening kWh and the DISCOM gains up to **₹5.79**; the ₹5.00 contract rate sits inside this **deal zone**, with a combined 10-year value of ₹3.35 L. Smaller batteries and SMS-only DR do not close.
 
 <p align="center">
   <img src="docs/diagrams/09_deal_zone.png" width="700" alt="Deal zone"/>
@@ -337,9 +337,9 @@ Upfront cost ₹0, electricity bills unchanged, no penalties anywhere. For compa
 
 | Per DT per year | Per 1,000 DTs per year |
 |---|---|
-| ₹5.03 L DISCOM gross saving | ₹50.32 Cr |
-| 50.6 MWh evening power not bought | 50.6 GWh |
-| 60.9 kW verified flexibility | 60.9 MW towards DFPO |
+| ₹5.00 L DISCOM gross saving | ₹50.02 Cr |
+| 50.1 MWh evening power not bought | 50.1 GWh |
+| 60.8 kW verified flexibility | 60.8 MW towards DFPO |
 | DT failure rate 5.8% → 0.1% | ≈57 fewer DT failures (₹2.90 Cr) |
 | 443 premise-hours of critical supply kept | 443,000 premise-hours |
 | 49.8 MWh rooftop solar used locally | 49.8 GWh |

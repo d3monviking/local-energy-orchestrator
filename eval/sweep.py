@@ -64,7 +64,7 @@ from world.outages import generate_outage_schedule, to_dataframe as outages_to_d
 from gateway.network_model import build_pandapower_net, run_power_flow, compute_phase_limits, get_bus_index
 from gateway.forecast.run import forecast_phase_net_load_kw
 from gateway.orchestrator.planner_shave import plan_day, in_window, DISCHARGE_WINDOW_IST
-from gateway.controller import SOC_BACKUP_FLOOR, BlockSpec, live_decision, pre_outage_reserve_soc
+from gateway.controller import DEFAULT_POLICY, SOC_BACKUP_FLOOR, BlockSpec, live_decision, pre_outage_reserve_soc
 from gateway.outage import MAX_CURRENT_A_BY_PRIORITY, PRIORITY_BY_CRITICAL_CLASS
 from cloud.dr_engine.linucb import LinUCB, choose_level, build_feature_vector, LEVELS
 from sim.personas import respond_to_offer
@@ -116,10 +116,10 @@ CONFIGS = {
     "leo_60_15_smart": {"battery": (60.0, 15.0), "dr": True, "smart": True, "label": "LEO, 3 x 60 kWh + automated DR"},
 }
 
-# How the battery relates to the day-ahead plan in this evaluation (gateway/controller.py POLICIES). It stays on
-# "resolve", the behaviour the published numbers were produced with, until the sweep is re-run on the gateway's
-# default policy; set SWEEP_POLICY=hybrid to evaluate that.
-SWEEP_POLICY = os.environ.get("SWEEP_POLICY", "resolve")
+# How the battery relates to the day-ahead plan in this evaluation (gateway/controller.py POLICIES). It follows the gateway's
+# default, so the published numbers come from what the gateway does; SWEEP_POLICY=resolve reproduces the pre-December results
+# (eval/results/year_oct4_resolve.json, compared in docs/battery_plan_vs_live.md).
+SWEEP_POLICY = os.environ.get("SWEEP_POLICY", DEFAULT_POLICY)
 
 W: dict = {}  # the world, built once in the parent and inherited by forked workers
 
