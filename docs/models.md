@@ -62,7 +62,7 @@ PV to rebuild gross load, and PV needs the load model to separate consumption fr
 | transformer ageing (`eval/thermal.py`) | IEEE C57.91 clause 7 thermal model |
 | outage detection, backup allocation, restoration | rules |
 | recommendations | thresholds on measured or predicted voltage and on outage events |
-| household behaviour in the simulator (`sim/personas.py`) | the *world's* assumptions about how people respond, labelled as assumptions; LEO never sees them |
+| household behaviour in the simulator (`sim/personas.py`, numbers in `personas.yaml`) | the *world's* assumptions about how people respond, in a file labelled as assumptions (the persona mix and each persona's response curve); LEO never sees them |
 
 ## When each thing runs, live
 

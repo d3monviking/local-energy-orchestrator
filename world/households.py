@@ -35,8 +35,7 @@ import random
 import numpy as np
 import pandas as pd
 
-PERSONAS_RESIDENTIAL = ["price_sensitive", "comfort_first", "already_flexible", "non_responsive"]
-PERSONA_BUSINESS = "small_business"
+from sim.personas import choose_persona  # the persona mix is in personas.yaml
 
 # (verify) Typical Indian household appliance ratings — not a datasheet,
 # just plausible order-of-magnitude figures for a peri-urban connection.
@@ -83,7 +82,7 @@ def assign_ownership_and_truth(
                 {"household_id": row.id, "kind": "pump", "rating_w": APPLIANCE_RATING_KW["pump"] * 1000, "count": 1}
             )
 
-        persona = PERSONA_BUSINESS if row.is_business else py_rng.choice(PERSONAS_RESIDENTIAL)
+        persona = choose_persona(py_rng, bool(row.is_business))
         truth_rows.append({
             "household_id": row.id,
             "persona": persona,

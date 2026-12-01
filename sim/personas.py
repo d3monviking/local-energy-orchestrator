@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
+import yaml
 
 PERSONAS = ("price_sensitive", "comfort_first", "already_flexible", "non_responsive", "small_business")
 
@@ -39,59 +41,51 @@ class PersonaParams:
     blackout_hours: tuple[int, int] | None = None
 
 
-HEAT_COMFORT_REF_C = 28.0
-FATIGUE_COOLDOWN_DAYS = 14  # beyond this, an offer's recency has no effect
+# The numbers live in personas.yaml, labelled as assumptions (see its header); this file is the model that uses them.
+_FILE = Path(__file__).resolve().parents[1] / "personas.yaml"
+
+
+def load_assumptions(path: Path = _FILE) -> dict:
+    """personas.yaml, validated: every persona present with every parameter, the residential mix summing to 1."""
+    a = yaml.safe_load(open(path))
+    missing = [p for p in PERSONAS if p not in a["personas"]]
+    if missing:
+        raise ValueError(f"{path.name}: no parameters for persona(s) {missing}")
+    fields = [f for f in PersonaParams.__dataclass_fields__ if f != "blackout_hours"]
+    for p in PERSONAS:
+        lacking = [f for f in fields if f not in a["personas"][p]]
+        if lacking:
+            raise ValueError(f"{path.name}: persona {p!r} lacks {lacking}")
+    mix = a["mix"]["residential"]
+    if set(mix) != set(PERSONAS) - {a["mix"]["business"]}:
+        raise ValueError(f"{path.name}: the residential mix must name exactly the residential personas")
+    if abs(sum(mix.values()) - 1.0) > 1e-9 or min(mix.values()) < 0:
+        raise ValueError(f"{path.name}: the residential mix must be non-negative and sum to 1, not {sum(mix.values())}")
+    return a
+
+
+_A = load_assumptions()
+HEAT_COMFORT_REF_C = float(_A["global"]["heat_comfort_ref_c"])
+FATIGUE_COOLDOWN_DAYS = float(_A["global"]["fatigue_cooldown_days"])  # beyond this, an offer's recency has no effect
+INCENTIVE_SCALE = float(_A["global"]["incentive_scale"])
+PERSONAS_RESIDENTIAL = list(_A["mix"]["residential"])
+PERSONA_BUSINESS = _A["mix"]["business"]
 
 PERSONA_PARAMS: dict[str, PersonaParams] = {
-    # Responds mainly to money; weather and repeat offers barely move it.
-    # Steep enough that paying the top incentive level is actually worth
-    # it for the operator: acceptance needs to roughly quadruple from
-    # level 0 to level 0.75 for a kWh-times-(1-level) profit formula to
-    # prefer paying more at all (confirmed by hand against
-    # cloud/dr_engine/linucb.py's profit formula) — a shallower curve
-    # here is what made the bandit converge to level 0 for everyone,
-    # which is a real learned result, not a bug, but the wrong one for
-    # this persona's intended "money moves me" story (§5.5).
-    "price_sensitive": PersonaParams(
-        base_accept=-2.0, incentive_sensitivity=6.0, heat_sensitivity=0.01,
-        fatigue_sensitivity=0.02, reduction_mean_frac=0.35, reduction_std_frac=0.08,
-    ),
-    # Will take the appeal on a mild day, but protects its AC/cooler hard
-    # once it's hot — the persona Build Spec §5.5 calls out by name.
-    "comfort_first": PersonaParams(
-        base_accept=-0.4, incentive_sensitivity=1.6, heat_sensitivity=0.22,
-        fatigue_sensitivity=0.04, reduction_mean_frac=0.20, reduction_std_frac=0.07,
-    ),
-    # Responds to the appeal alone (level 0) more than anyone else; money
-    # adds a little on top. (verify) Unpaid-appeal response was 80% here,
-    # which let the bandit buy most of its kW for free; behavioural pilots
-    # see far less, so it is ~60% now and ~40% for comfort-first.
-    "already_flexible": PersonaParams(
-        base_accept=0.4, incentive_sensitivity=1.2, heat_sensitivity=0.05,
-        fatigue_sensitivity=0.03, reduction_mean_frac=0.25, reduction_std_frac=0.06,
-    ),
-    # Essentially never responds, at any incentive level.
-    "non_responsive": PersonaParams(
-        base_accept=-3.0, incentive_sensitivity=0.4, heat_sensitivity=0.02,
-        fatigue_sensitivity=0.01, reduction_mean_frac=0.10, reduction_std_frac=0.05,
-    ),
-    # Price-sensitive-like response (see that persona's comment on why
-    # the curve is this steep), but a shop open during the event window
-    # can't cut load — captured as a hard blackout, not a logit term.
-    # Blackout ends at 19:00, not 20:00: this scenario's small local
-    # shops (kirana/provision stores, not malls) close by early evening,
-    # and §C9's evening-peak DR window starts at 19:00 IST sharp —
-    # confirmed the previous (9, 20) bound made every business offer in
-    # that window unconditionally unacceptable regardless of incentive
-    # level, which is a different claim than "businesses rarely accept"
-    # and was silently defeating the bandit's own correct decision to
-    # escalate them to paid levels.
-    "small_business": PersonaParams(
-        base_accept=-2.0, incentive_sensitivity=5.5, heat_sensitivity=0.0,
-        fatigue_sensitivity=0.02, reduction_mean_frac=0.30, reduction_std_frac=0.08,
-        blackout_hours=(9, 19),
-    ),
+    name: PersonaParams(**{**p, "blackout_hours": tuple(p["blackout_hours"]) if p.get("blackout_hours") else None})
+    for name, p in _A["personas"].items()
 }
+
+
+def choose_persona(rng, is_business: bool = False) -> str:
+    """The hidden persona for one household. Equal shares draw exactly as `rng.choice(list)` always did, so a world built
+    from the default file is unchanged; unequal shares use the file's weights."""
+    if is_business:
+        return PERSONA_BUSINESS
+    weights = list(_A["mix"]["residential"].values())
+    if len(set(weights)) == 1:
+        return rng.choice(PERSONAS_RESIDENTIAL)
+    return rng.choices(PERSONAS_RESIDENTIAL, weights=weights)[0]
 
 
 def _sigmoid(x: float) -> float:
@@ -133,7 +127,7 @@ def respond_to_offer(
     # `level` is the offer in rupees per event. Calibrated so Rs 100 has the
     # effect the old top level (0.75) had: a price-sensitive household
     # accepts ~30% at Rs 25, ~55% at Rs 50, ~90% at Rs 100 on a mild day.
-    incentive_effect = params.incentive_sensitivity * 0.75 * level / 100.0
+    incentive_effect = params.incentive_sensitivity * INCENTIVE_SCALE * level / 100.0
     heat_effect = params.heat_sensitivity * max(0.0, mean_temperature_c - HEAT_COMFORT_REF_C)
     if days_since_last_offer is None:
         fatigue_effect = 0.0

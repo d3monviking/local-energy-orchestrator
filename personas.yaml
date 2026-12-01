@@ -1,0 +1,80 @@
+# personas.yaml: how the simulated households behave when LEO asks them to cut load.
+#
+# THESE ARE ASSUMPTIONS, NOT MEASUREMENTS. There is no field data on how Bengaluru households respond to SMS offers
+# yet. Everything here lives only in the simulated world (sim/personas.py); LEO's own code never reads this file and
+# never sees a household's persona. It only sees whether an offer was accepted and how many kWh were verified,
+# as it would from real households. The first shadow pilot (docs: phase 1) is what replaces these numbers: fit
+# base_accept and incentive_sensitivity to the observed acceptance by offer level, and the reduction fractions to the
+# verified kWh.
+#
+# Because the DR bandit is pre-trained against this same model, the demo's bandit has partly learned these assumptions.
+# State that when quoting its results.
+#
+# Acceptance is sigmoid(base_accept + incentive_effect - heat_effect - fatigue_effect), where
+#   incentive_effect = incentive_sensitivity * 0.75 * offer_rs / 100   (Rs 100 has the effect of the old top level, 0.75)
+#   heat_effect      = heat_sensitivity * max(0, mean_temperature_c - heat_comfort_ref_c)
+#   fatigue_effect   = fatigue_sensitivity * max(0, fatigue_cooldown_days - days_since_last_offer)
+# and an accepting household cuts reduction_mean_frac (normal, reduction_std_frac) of its usual load in the window.
+
+version: 1
+status: assumption          # change to "measured" only when these come from pilot data, and say from which
+
+# How the simulated residential households are split. Every business is "small_business".
+# Equal shares: no data on the real split. (Unequal weights are allowed; they must sum to 1.)
+mix:
+  residential:
+    price_sensitive: 0.25
+    comfort_first: 0.25
+    already_flexible: 0.25
+    non_responsive: 0.25
+  business: small_business
+
+global:
+  heat_comfort_ref_c: 28.0     # above this the heat starts to cost acceptance (assumption)
+  fatigue_cooldown_days: 14    # an offer's recency stops mattering beyond this (assumption)
+  incentive_scale: 0.75        # logit scale at Rs 100, kept from the model's original 0..0.75 level scale
+
+# Implied acceptance on a mild day with no recent offers, at an offer of Rs 0 / 25 / 50 / 100 (derived from the numbers below):
+#   price_sensitive   12% / 29% / 56% / 92%     money moves it; weather and repeat offers barely do
+#   comfort_first     40% / 48% / 55% / 69%     takes an appeal on a mild day, protects its AC hard once hot
+#   already_flexible  60% / 65% / 70% / 79%     responds to the appeal alone more than anyone; behavioural pilots see less
+#                                               than the 80% the model first had, so it is ~60% now (verify)
+#   non_responsive     5% /  5% /  5% /  6%     essentially never
+#   small_business    12% / 28% / 52% / 89%     price-sensitive-like, but a shop open during the window cannot cut at any price
+personas:
+  price_sensitive:
+    base_accept: -2.0
+    incentive_sensitivity: 6.0     # steep on purpose: acceptance must roughly quadruple from Rs 0 to Rs 100 for paying more to ever beat the free appeal
+    heat_sensitivity: 0.01
+    fatigue_sensitivity: 0.02
+    reduction_mean_frac: 0.35
+    reduction_std_frac: 0.08
+  comfort_first:
+    base_accept: -0.4
+    incentive_sensitivity: 1.6
+    heat_sensitivity: 0.22
+    fatigue_sensitivity: 0.04
+    reduction_mean_frac: 0.20
+    reduction_std_frac: 0.07
+  already_flexible:
+    base_accept: 0.4
+    incentive_sensitivity: 1.2
+    heat_sensitivity: 0.05
+    fatigue_sensitivity: 0.03
+    reduction_mean_frac: 0.25
+    reduction_std_frac: 0.06
+  non_responsive:
+    base_accept: -3.0
+    incentive_sensitivity: 0.4
+    heat_sensitivity: 0.02
+    fatigue_sensitivity: 0.01
+    reduction_mean_frac: 0.10
+    reduction_std_frac: 0.05
+  small_business:
+    base_accept: -2.0
+    incentive_sensitivity: 5.5
+    heat_sensitivity: 0.0
+    fatigue_sensitivity: 0.02
+    reduction_mean_frac: 0.30
+    reduction_std_frac: 0.08
+    blackout_hours: [9, 19]        # local hours (start inclusive, end exclusive) when a shop that is open will not accept; small local shops close by early evening
