@@ -4,7 +4,7 @@ Owner A. See Build Specification v1.0 §12.2 and System Architecture v3.0
 §12.2.
 
     Monthly revenue R = DFPO payments + backup fees + ToD arbitrage margin
-    Payout budget    B = alpha * R          (alpha configurable, start 0.6)
+    Payout budget    B = alpha * R          (alpha configurable; economics.yaml holds the real value)
     DR incentives paid first from B         (contractual, per event)
     B' = B - DR incentives  funds Stream 1 + Stream 2
     If accrued claims > B', scale both pro-rata; record the factor
@@ -19,7 +19,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-DEFAULT_ALPHA = 0.6
+DEFAULT_ALPHA = 0.20   # same as economics.yaml operator.alpha; run_settlement passes that value explicitly
 
 
 def compute_payout_budget(monthly_revenue_paise: int, alpha: float = DEFAULT_ALPHA) -> int:

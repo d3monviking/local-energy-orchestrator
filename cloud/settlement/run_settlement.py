@@ -43,6 +43,7 @@ BACKUP_FEE_PAISE_PER_KWH = round(_ECON["backup"]["fee_rs_per_kwh"] * 100)
 ALPHA = _ECON["operator"]["alpha"]
 CAPACITY_RS_PER_KW_YEAR = _ECON["dfpo"]["payment_rs_per_kw_year"]
 EVENING_ENERGY_RS_PER_KWH = _ECON["dfpo"]["evening_energy_rs_per_kwh"]
+PERIOD_DAYS = 30   # days one settled day stands for when sizing the monthly pool (see settle_normal_day)
 PUMP_FEE_RS_PER_MONTH = _ECON["smart_dr"]["pump_fee_rs_per_month"]
 
 
@@ -216,7 +217,12 @@ def settle_normal_day(conn, plan_date: date_cls, feeder_phase_by_hhid: dict[str,
     dfpo_paise = capacity_paise + energy_paise
     print(f"contract: {peak_cut_kw:.1f} kW peak cut -> capacity {capacity_paise}p, "
           f"{evening_kwh:.1f} evening kWh -> energy {energy_paise}p")
-    monthly_revenue_paise = dfpo_paise  # single-day proxy; see module docstring
+    # The budget is a MONTHLY pool (budget.py, spec 12.2), but a settled day knows only its own revenue. Sizing the pool
+    # from one day's revenue made it a thirtieth of what it should be: on the demo's DR event day the incentives alone
+    # (Rs 1,417) exceeded the whole day-sized pool (Rs 240), so absorption payments and rebates were scaled to 0%, which
+    # contradicts the Rs ~95,000 a year the economics gives households. Until months are settled together, this day
+    # stands for a typical day of a month: the pool is that month's, and the day's incentives are charged against it once.
+    monthly_revenue_paise = dfpo_paise * PERIOD_DAYS
     budget_paise = compute_payout_budget(monthly_revenue_paise, alpha=ALPHA)
 
     claims = pd.concat([stream1, stream2], ignore_index=True) if len(stream1) or len(stream2) else pd.DataFrame(
