@@ -71,9 +71,24 @@ Rishu Garg and Mallik EV, CSTEP, 10 June 2020, https://cstep.in/bescom-transform
 - It gives **no** loading figures, no share overloaded and no consumers per transformer. So it cannot be used to calibrate load.
 - Cited cause: poor maintenance and metering gaps. It also says BESCOM spent Rs 145 crore on replacing faulty transformers in 2017-18.
 
-## CEA distribution-transformer O&M guidelines (March 2023): NOT read
+## CEA Guidelines and Best Practices for O&M of Distribution Transformers (March 2023): read in the PDF
 
-The document is listed at cea.nic.in (`Guidelines_for_OM_of_DTs.pdf`), but the server returned a 404 page to every download I tried, so I have not seen its text. Nothing from it is cited. A search snippet says CEA flags transformers loaded above 80%; that is the summary of a result, not the document. If you can download it into `arch/`, I will read its failure-cause and loading sections.
+File: `arch/Guidelines_for_O&M_of_Distribution_Transformer.pdf` (87 pp., text extracted with `pdftotext -layout`). I read the introduction, the failure-cause chapter and the best-practice sections, not the whole document.
+
+| Figure or statement | Value | Where |
+|---|---|---|
+| Distribution transformers in India | about 1.3 crore (13 million), over 6 lakh MVA (March 2021) | Introduction, p. 2 |
+| Failure rate by discom, 2020-21 | 24 discoms listed, range 1.90% (KSEBL) to 27.14% (KPDCL); 7.76% to 10.64% for several north-Indian discoms; Karnataka is not among the rows I saw | Introduction table |
+| Failure rate framing | "less than 1% in developed countries compared to around 10% in India in some utilities"; the document assumes an average high 10% (about 1.3 million failures a year) | pp. 2, 28 |
+| Target | "less than 2% DT failure rate in the country" | p. 2 |
+| Repair share | around 80% of failed transformers are repaired, the rest replaced | p. 25 |
+| Causes named | overloading, unbalanced load, unauthorised connections, bypassed protection, power theft, weather and lightning on long LT lines, poor LT/11 kV maintenance | pp. 25-30, 37 |
+| On how load gets added | "common practice to connect additional load on the basis of maximum demand recorded at some point of time or ... assessed maximum demand without considering the seasonal variations and the actual diversity factor" | p. 30 |
+| Unauthorised connections | "Un-authorized electrical connections also result in overloading" | p. 30 |
+
+What it does **not** give: a numeric loading limit (no "80% of rating" figure appears in the passages I read), no consumers per transformer, no share of transformers overloaded. The "80% loading" figure from an earlier search snippet is not confirmed by this document and stays uncited.
+
+What it supports for the scenarios: overload and unrecorded load are named by the national regulator's technical body as failure causes, and load is added to transformers without a diversity analysis. That is the basis for modelling unrecorded load as a labelled assumption.
 
 ## Search summary only (the page was not opened in full)
 
