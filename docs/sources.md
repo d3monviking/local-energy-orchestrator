@@ -64,6 +64,17 @@ Observations:
 
 Not found in these chapters: slab-wise domestic consumers, per-transformer loading, consumers per transformer by rating. Not read: Chapters 1-3, 6, the annexures, and the MESCOM order (a different utility, not our site).
 
+## CSTEP blog post on BESCOM transformers: read in full (via fetch)
+
+Rishu Garg and Mallik EV, CSTEP, 10 June 2020, https://cstep.in/bescom-transformers-poorly-maintained-can-disrupt-power-supply/ . A blog post, not a peer-reviewed study. It links no full report and gives no method or survey dates.
+- 707 BESCOM transformers surveyed; 40% unmetered; of the metered ones, 49% had meters defective or inaccessible. BESCOM's own list had 577 transformers.
+- It gives **no** loading figures, no share overloaded and no consumers per transformer. So it cannot be used to calibrate load.
+- Cited cause: poor maintenance and metering gaps. It also says BESCOM spent Rs 145 crore on replacing faulty transformers in 2017-18.
+
+## CEA distribution-transformer O&M guidelines (March 2023): NOT read
+
+The document is listed at cea.nic.in (`Guidelines_for_OM_of_DTs.pdf`), but the server returned a 404 page to every download I tried, so I have not seen its text. Nothing from it is cited. A search snippet says CEA flags transformers loaded above 80%; that is the summary of a result, not the document. If you can download it into `arch/`, I will read its failure-cause and loading sections.
+
 ## Search summary only (the page was not opened in full)
 
 | figure | source | what it says |
