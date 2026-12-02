@@ -197,3 +197,9 @@ No measured DT loading, overload share or per-failure cost in the CSTEP post (20
 
 ### Inverter
 No sourced price. The owner saw IndiaMART Rs 12k-70k, which are small units. What is needed: a single-phase **hybrid (battery) inverter, 5-10 kW, LFP-compatible, with a communications port**; or for a three-phase DT-side battery a three-phase PCS of 30-60 kW. These are different products, which explains the spread.
+
+### IEX DAM, 15 Apr to 15 May 2026 (`arch/DAM_Market Snapshot_May.xlsx`) - computed by me
+Mean Rs 5.25/kWh; **1,030 of 2,976 blocks (35%) at the Rs 10 cap**. Hourly mean: 00-06 h Rs 6.6-8.4 (night is dear too), 07-09 h 1.5-3.2, **10-15 h 0.9-1.5**, 16 h 2.6, 17 h 3.8, 18 h 7.0, **19-23 h 9.0-9.6**. Evening 18-22 h mean 8.59; midday 10-16 h mean 1.36; daily spread mean **7.24** (min 3.26, max 8.95).
+Seasonal comparison of the daily evening-minus-midday spread: Apr-May **7.24** vs Nov-Dec **5.66**. The model's 10 - 1.91 = 8.09 sits above both; the average of the two months is about 6.45. Two 31-day windows only; no monsoon month yet. The evening peak moves later in summer (19-23 h vs 17-19 h in winter), which matters for the battery's discharge window.
+
+### Inverter price (owner, 2 Dec 2026): "15 kW inverter around Rs 2.5-3 L" - owner's reading of listings, no document. The model has Rs 1.2 L per unit.
