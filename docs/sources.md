@@ -112,6 +112,24 @@ Limits to quote with the results:
 - Unrecorded load is treated as uncontrollable, it appears on the feeder and the busbar history (so the forecast learns it) but is in nobody's meter, and it is spread across all homes in proportion to sanctioned load. In practice it would be concentrated.
 - Household use is above BESCOM's 68 kWh/month average connection by design (a peri-urban stressed transformer is not an average one).
 
+## Money inputs checked (2026-12-02)
+
+What was read, and what each result does to `economics.yaml`. "Read" means I opened the document or page text; "search summary" means only a search snippet.
+
+| Input in economics.yaml | What was found | Status |
+|---|---|---|
+| DISCOM average purchase price Rs 7.6/kWh ("DAM average") | CERC monthly report for January 2026 (text extracted from the PDF): weighted average IEX day-ahead price **Rs 3.82/kWh**, real-time Rs 3.58, DSM Rs 4.35. News summaries: FY26 IEX DAM average about Rs 3.86; March 2026 Rs 4.20; April Rs 5.26; May Rs 4.88 (search summary). | **The model's 7.6 is about twice the observed exchange average.** |
+| BESCOM's cost of power | KERC Tariff Order 2023, Annexure 4 (read): average power purchase cost for all ESCOMs FY24 = **Rs 5.27/kWh** (526.51 paise), mostly long-term PPAs. | Read |
+| Evening peak Rs 10 and solar-hours Rs 1.91 per kWh | **No time-of-day price figures found.** CERC monthly reports give monthly averages only. CEA's monthly market reports have block-wise tables but cea.nic.in would not serve the PDFs to me. | **Unverified** |
+| Penalty/incentive Rs 2,000/kW-year (MERC) | MERC's explanatory memorandum for the DRAFT Demand Flexibility and DSM Regulations, August 2024, gives an *incentive* of Rs 0.20 crore per MW (search summary). A shortfall penalty at that rate was not found. The final notified text was not found. | **Partly; penalty unverified** |
+| Karnataka electrician wage Rs 32,145/month | Draft notification, April 2025 (Hindustan Times, search summary): skilled electrician about Rs 31,114. No final notification found. | **Unverified** |
+| BESCOM LT commercial energy charge Rs 8.0 | KERC combined order of 27 March 2025 covers FY26-28 (https://data.opencity.in/... kerc.pdf); a later revision is reported at Rs 7.10 per unit plus Rs 235 per kW fixed for LT-3a (search summary, not read). | **Unverified** |
+| Smart plug Rs 2,090 bundle; IR blaster Rs 999 | Retail listings (search summary, December 2026): 16 A Wi-Fi smart plugs about Rs 700-1,050; Wi-Fi IR blasters about Rs 800-1,300 (some Rs 2,000-3,000). | IR blaster consistent; pump bundle looks high, plug alone is about Rs 700-1,000 |
+| Hybrid inverter Rs 1.2 lakh per 15 kW unit | Listings (search summary): a 10 kW 48 V single-phase hybrid at Rs 1.13 lakh (unbranded import), Rs 1.8 lakh (Consul, 120 V) and Rs 2.9 lakh (Loom Solar 10 kVA, listing is three-phase). | **Likely understated for branded units; unverified** |
+| Second-life battery Rs 5,000/kWh | Ministry of Power figure quoted by pv magazine India (15 Dec 2025, search summary): lithium-ion pack price about Rs 8,388/kWh (USD 100) in 2025, all chemistries. The "40-60% of new" range was not found in WRI or TERI material; those say the advantage over new packs is narrowing. | **Unverified** |
+| Prayas evening peak | Prayas "Electricity Load Patterns" page (read in full): 115 households, Jan 2018 to Jun 2020, Pune city plus semi-urban/rural Pune, Aurangabad, Kanpur Rural and Gonda. Evening peak "around 9 pm", **200 to 250 W per household in non-summer months**. The 350 W figure is the **night-time (12-1 am) peak in May**, and 600 W is the night-time peak for AC homes, not evening figures. | Read. The earlier note that 350 W and 600 W were evening figures was wrong. |
+| DT cost of a failure | KERC Tariff Order 2023 Ch. 4 (read): Rs 184.59 crore to repair 34,895 failed transformers and Rs 23.85 crore to replace 1,092 with new ones = **about Rs 57,900 per failure** on average. The model charges Rs 5.05 lakh per failure avoided. | Read |
+
 ## Search summary only (the page was not opened in full)
 
 | figure | source | what it says |
