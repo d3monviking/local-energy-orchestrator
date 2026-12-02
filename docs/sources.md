@@ -156,3 +156,44 @@ What was read, and what each result does to `economics.yaml`. "Read" means I ope
 1. **Per-home load.** Hoskote's simulated 301 kWh/month and 1.1 kW worst-day peak per home are 2 to 3 times what the surveys support for a peri-urban area.
 2. **But transformers do fail.** BESCOM's reported failure rate is about 7% a year, and officials attribute about three quarters of failures to extra load from unauthorised connections, which no per-consumer survey counts. The baseline's 5.8% a year in the scenario is the same order of magnitude, so its outcome is plausible even though its per-home inputs are not.
 3. **Still open: kVA ratings, load per transformer, share overloaded.** BESCOM's page links monthly Excel reports titled Distribution Transformers (2019 to Jan 2025); they may hold capacity and rural/urban splits and have not been opened. Earlier note, partly superseded: The CAG audit shows BESCOM does not have reliable per-transformer consumer data. The next sources to try: BESCOM's annual energy audit report, KERC filings, and a Karnataka Legislature answer on overloaded transformers.
+
+## Second round of sources read (2026-12-02, files the owner added to `arch/`)
+
+### IEX day-ahead market, 15-minute blocks, 2 Nov to 2 Dec 2026 (`arch/DAM_Market Snapshot(1).xlsx`, IEX export)
+Units are **Rs/MWh** (divide by 1,000 for Rs/kWh). MCP is the right column. 2,976 blocks, 31 days. Computed by me from the file:
+- Mean Rs 4.16/kWh. Cap Rs 10.00 (410 of 2,976 blocks sit exactly at the cap). Floor Rs 0.10.
+- Hourly mean: 00-05 h about 3.2-3.6; 06-07 h 6.7-7.2 (morning ramp); **10-14 h 1.0-1.5 (the solar trough)**; 16 h 4.9; **17-19 h 7.9-8.9 (evening peak)**; 20 h 6.6; 21 h 5.0; 22-23 h 3.7-4.3.
+- Evening 18-22 h mean 7.10; midday 10-16 h mean 1.44. Daily spread (evening minus midday): mean **5.66**, min 2.99, max 8.48.
+- This is one winter month, all-India day-ahead (not Karnataka retail, not BESCOM's purchase cost). The model's Rs 10 peak and Rs 1.91 midday are therefore the cap and the upper edge of the trough, not typical values; Rs 7.10 and Rs 1.44 are the observed averages for this month.
+- Seasonality: monthly averages recorded earlier (CERC Jan 2026 Rs 3.82; news summaries Mar 4.20, Apr 5.26, May 4.88) say summer is about Rs 1 higher. Hourly shape for summer has not been checked; the owner saw a Rs 10,000/MWh (= cap) block in April-May. One block at the cap is not a monthly average.
+
+### MERC DSM Regulations 2024 (gazette 19 Nov 2024, `arch/DSM-Regulations-English-and-Marathi.pdf`) - Maharashtra, not Karnataka
+- DFPO as % of previous year's peak demand: FY26 1.5%, FY27 1.5%, FY28 2.0%, FY29 2.5%, FY30 3.5%, then 3.5% perpetually. Must be demonstrated for at least one hour a year; at least one DR event must coincide with the top-10 peak days of the previous year.
+- **Both** an incentive and a disincentive: Rs 0.20 Cr (= Rs 20 lakh = Rs 2,000/kW) per MW over or under the DFPO. This replaces the earlier note that only a draft incentive was found; the per-year basis is implied, not stated.
+- Reg. 11(b): societal-cost test avoided power purchase cost Rs 10/kWh, "prevalent ceiling rate for Day ahead market set by CERC". So Rs 10 is a cap used for a regulatory test, not an observed price. Reg. 11(a): for the other tests, weighted average of the highest marginal cost of the top 10% of the energy stack of the past year.
+
+### KERC Draft Electricity Supply Regulations 2026 (secondary: vyqon.in, 25 Aug 2026)
+Notification KERC/DDD/ESR/2026-27/2376 dated 14 Aug 2026: DF equal to 0.5% of peak for FY27 rising to 2.0% by FY30; "incentive/penalty of INR 0.20 crore per MW". A draft with a 30-day consultation window; no evidence it is final; the article does not link the primary document. The article also cites a separate DF/DSM framework notified 24 Mar 2026 that may be the real home of the DFPO. **Unverified until the KERC text is read.** Note the Karnataka figures are a copy of the MERC amount.
+
+### KERC Tariff Order 27 Mar 2025 (`arch/TariffRates2026-27-28.pdf`)
+The file is the Hukeri rural co-operative's schedule, but the ToD table is the common KERC one: for LT-5, HT-1, HT-2: Dec-Jun +100 paise 06-09 h and 18-22 h, -100 paise 22-06 h; Jul-Nov zero. Optional ToD applies to industrial/HT, **not to domestic LT-2**. So households see no ToD price. Check how `energy_settlement` uses "retail ToD".
+
+### TERI second-life battery brief (`arch/Policy brief - Building India's Market for SLB_TERI.pdf`)
+- Stakeholders "expected repurposed systems to need a 30%-50% price advantage" over new (a requirement, not a measured price). Cost advantage "can be eroded" by testing, power electronics, certification, warranty, insurance.
+- Illustration: hybrid inverter Rs 75,000 for a household system; proposed central assistance 40% of eligible battery + inverter cost, capped Rs 10,000/kWh and Rs 30,000/household. Says pilot only on feeders with a measured evening peak.
+- No Rs/kWh price for second-life packs.
+
+### AEEE/CEEW-type roadmap (`arch/Roadmap-for-Demand-Flexibility-in-India.pdf`) - pilots
+- TPDDL BDR (residential, Delhi, 2021, 11 weeks, 16 events): 2,044 enrolled; **48% participated per event on average**; **average shed 0.5 kW per participating consumer** (max 0.75 kW); rebate-based, opt-in.
+- TPDDL annual audit FY25-26 (`arch/Annual_Energy_Accounting...pdf`): BDR 150,000+ customers, "cumulative load curtailment of 360 MW"; zero overloaded feeders.
+- TPDDL automated DR (162 consumers, sanctioned load 100 kVA+): 17 events, shed potential 12 MW, observed max 7.2 MVA. Consumers saw utility control as interference (Tata Power Mumbai pilot).
+- BYPL AC DR (commercial HVAC, 2020): 50+ events, average reduction 5 kW = **30%** of consumption, events about 15 minutes, setpoint/mode change.
+- BYPL 2017: incentive Rs 1/kWh; gross savings Rs 2.11-3.3/kWh.
+- Delhi peak reduction valued at network savings **Rs 20 million/MW (= Rs 2,000/kW)** (roadmap footnote citing its ref [50]).
+- The model's 60% AC duty cut for homes and 60-70% enrolment have no match: the nearest verified figures are 30% (commercial) and 48% participation (residential, rebate-based).
+
+### Page reads (CSTEP, Prayas) - nothing usable for loading
+No measured DT loading, overload share or per-failure cost in the CSTEP post (2020), nor in the two Prayas pages. Facts: CSTEP survey of 707 BESCOM DTs: 40% unmetered, 49% of metered defective/inaccessible; BESCOM spent Rs 145 Cr on replacement in 2017-18. Prayas: 56% of DTs nationally unmetered (Mar 2026); national DT metering 42% (Mar 2024), rural 32%. Hosakote loading remains unsourced.
+
+### Inverter
+No sourced price. The owner saw IndiaMART Rs 12k-70k, which are small units. What is needed: a single-phase **hybrid (battery) inverter, 5-10 kW, LFP-compatible, with a communications port**; or for a three-phase DT-side battery a three-phase PCS of 30-60 kW. These are different products, which explains the spread.
