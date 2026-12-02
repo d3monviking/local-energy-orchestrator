@@ -24,6 +24,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parent / "arch" / "iex_prices"
+# Earlier single-window exports kept in arch/ itself (Apr-May 2026, Nov-Dec 2026).
+EXTRA = sorted((HERE.parent / "arch").glob("DAM_Market Snapshot*.xlsx"))
 OUT = HERE / "data" / "iex_dam_hourly.csv"
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
@@ -51,7 +53,7 @@ def _rows(path: Path) -> list[dict[str, str | None]]:
     return out
 
 
-def read_blocks(src: Path = SRC) -> dict[str, dict[int, list[float]]]:
+def read_blocks(src: Path = SRC, extra: list[Path] = EXTRA) -> dict[str, dict[int, list[float]]]:
     """{ISO date: {IST hour 0-23: [MCP Rs/kWh per 15-min block]}}.
 
     Columns in the IEX export: A Date (dd-mm-yyyy), B Hour (1-24, hour 1 =
@@ -59,7 +61,7 @@ def read_blocks(src: Path = SRC) -> dict[str, dict[int, list[float]]]:
     exports share their boundary day; a block seen twice is kept once.
     """
     seen: dict[tuple[str, str], tuple[int, float]] = {}   # (date, time block) -> (hour, MCP)
-    for f in sorted(src.glob("*.xlsx")):
+    for f in [*sorted(src.glob("*.xlsx")), *extra]:
         for r in _rows(f):
             try:
                 day = datetime.strptime(r["A"], "%d-%m-%Y").date().isoformat()
@@ -87,6 +89,16 @@ def write_csv(days: dict[str, dict[int, list[float]]], out: Path = OUT) -> int:
                 w.writerow([day, hour, f"{sum(b) / len(b):.4f}", len(b)])
                 n += 1
     return n
+
+
+def latest_same_date(prices: dict[str, list[float]], days: set[str]) -> dict[str, list[float]]:
+    """For each simulated ISO date, the prices of the most recent date in the
+    table with the same month and day (so a 2025 weather day can be priced at
+    2026 prices). Dates with no match in any year are left out."""
+    by_md: dict[str, str] = {}
+    for d in sorted(prices):
+        by_md[d[5:]] = d                       # later years overwrite earlier ones
+    return {d: prices[by_md[d[5:]]] for d in days if d[5:] in by_md}
 
 
 def load(path: Path = OUT) -> dict[str, list[float]]:

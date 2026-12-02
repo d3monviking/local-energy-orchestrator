@@ -370,6 +370,12 @@ def run(sweep_id: str) -> dict:
     if price_file:
         from eval.iex_prices import load as load_prices
         prices = load_prices(HERE.parent / price_file)
+    if prices is not None and A["discom"].get("price_year", "same_day") == "latest":
+        from eval.iex_prices import latest_same_date
+        sim_days = {r["day"] for r in sweep["rows"]}
+        used = {d: max(k for k in prices if k[5:] == d[5:]) for d in sim_days if any(k[5:] == d[5:] for k in prices)}
+        prices = latest_same_date(prices, sim_days)
+        A["discom"]["price_dates_used"] = sorted(set(used.values()))
     phys = annual_physical(sweep, prices, tuple(A["tariffs"]["peak_hours_ist"]))
     if prices is not None:
         # The evening price the results quote: simple mean of the evening
@@ -377,7 +383,9 @@ def run(sweep_id: str) -> dict:
         lo_, hi_ = A["tariffs"]["peak_hours_ist"]
         A["discom"]["peak_purchase_rs_per_kwh"] = float(np.mean(
             [prices[day][h] for day in {r["day"] for r in sweep["rows"]} for h in range(lo_, hi_)]))
-        A["discom"]["price_source"] = f"{price_file}: each simulated day at its own IEX DAM prices"
+        A["discom"]["price_source"] = (f"{price_file}: each simulated day at the latest year's IEX DAM prices for the same date"
+                                       if A["discom"].get("price_year") == "latest"
+                                       else f"{price_file}: each simulated day at its own IEX DAM prices")
     configs = sweep["params"]["configs"]
     n_backup = len(sweep["params"]["backup_premises"])
     from eval.sweep import smart_enrolment
