@@ -88,8 +88,8 @@ discom:
   dt_replacement_rs: 505000           # research: 100 kVA DT replacement/installation in BESCOM ~Rs 5.05 L
   dt_repair_rs: 11520                 # research: repair of a 100 kVA unit
   dt_normal_life_hours: 180000        # IEEE C57.91 normal insulation life; research: overload cuts 30-yr life to 11-15 yr
-  bescom_dt_failure_rate_pct: 7.96    # research: 38,288 of 497,991 DTs failed in FY 2023-24
-  overload_share_of_failures_pct: 29.09  # research
+  bescom_dt_failure_rate_pct: 7.96    # BESCOM's failure table (docs/sources.md) gives 7.96% for 2023-24; the counts quoted before were not verified. Not read by any code
+  overload_share_of_failures_pct: 29.09  # UNVERIFIED (from an AI answer, no source found); not read by any code
   # Without LEO this DT is past its rating every evening, so the DISCOM
   # must augment it. If LEO holds the average evening peak inside the
   # rating, augmentation is deferred until load growth uses up the margin.

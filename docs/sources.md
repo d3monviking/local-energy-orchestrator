@@ -90,6 +90,28 @@ What it does **not** give: a numeric loading limit (no "80% of rating" figure ap
 
 What it supports for the scenarios: overload and unrecorded load are named by the national regulator's technical body as failure causes, and load is added to transformers without a diversity analysis. That is the basis for modelling unrecorded load as a labelled assumption.
 
+## Calibrated scenarios (scenario_calibrated.yaml, scenario_urban_calibrated.yaml)
+
+`scenario.yaml` and `scenario_urban.yaml` are unchanged, and a test pins their true load by hash. Results from them are kept as `year_oct4_resolve`, `urban_oct4_resolve`. The calibrated files add the parameters below. Fits come from baseline-only sweeps (`eval/calibrate_load.py`, `eval/fit/*.yaml`), not from the profit side.
+
+| Parameter | Peri-urban | Urban | Basis |
+|---|---|---|---|
+| Mean household use (irrigation excluded) | 161 kWh/month, fitted via `base_load_frac` [0.01, 0.025] | same | CLASP 2024 urban average, 161. CLASP rural (124) is unreachable: fridge, coolers and 10% small businesses already total ~154 with zero base load. BESCOM's domestic average is 68 (KERC 2023) and includes about 0.8 million connections at 19 kWh. |
+| AC share | 10% | 17% | Urban: CLASP 2024. Peri-urban: **assumption**, below the urban figure. |
+| Geyser share | 6% | 7% | CLASP 2024 (all households / urban). Rating 2 kW, one hour in the morning: **assumed**. |
+| Washing machine share | 22% | 22% | CLASP 2024. 0.5 kW for one hour, 60% morning / 40% evening: **assumed**. |
+| EV share | 2% | 5% | **Assumption**, no verified local figure. 3.3 kW (CSTEP: over 90% of 2030 public e-2W chargers), one evening hour: assumed. |
+| Irrigation pumps | 10% of homes | none | KERC 2023: 984,387 IP sets / 9,665,260 domestic installations. 3.7 kW (5 HP, **assumed**) for 4.9 h gives 18 kWh/day, the KERC average of 6,563 kWh per pump per year. Schedule (06:00-10:00 start) is assumed. Pumps are not controllable. |
+| Other shares (PV, cooler, domestic pump, inverter, business) | unchanged | unchanged from scenario_urban.yaml | Still unsourced. |
+| Transformer | 100 kVA, 150 homes | 100 kVA (was 200) | 100 kVA is in Hosakote's 2019 stock list; the earlier 200 kVA is not in that list. 250 kVA never overloads in this scenario. The weighted mix of ratings is **not** modelled yet. |
+| **Unrecorded load** | 15.2% of sanctioned load | 10.3% | **Fitted assumption.** Nothing published measures it. Peri-urban: fitted so the baseline failure rate is near BESCOM's 6.55% for Hosakote (got 6.84%); fits 10%: 0.4%, 13%: 1.95%, 15%: 6.1%, 20%: 115%. Urban: fitted on 100 kVA to BESCOM Bangalore Urban 2.42% (8%: 0.86%, 10%: 2.1%, 15.2%: 27.9%). The qualitative basis is CEA O&M guidelines p. 30 and BESCOM's failure-cause list. |
+
+Limits to quote with the results:
+- The modelled failure rate is thermal ageing divided by a 180,000 h normal life. Real failures also come from lightning, manufacturing defects and poor maintenance. Only overload-driven failure is modelled, and no source gives the overload share (the "29%" figure in `economics.yaml` is from the unverified AI answer and is not used by any code).
+- The failure rate is very steep in the unrecorded load (0.4% to 115% across 10% to 20%), so the fitted value is one number carrying a lot of weight. A fit to one target cannot be checked against anything else.
+- Unrecorded load is treated as uncontrollable, it appears on the feeder and the busbar history (so the forecast learns it) but is in nobody's meter, and it is spread across all homes in proportion to sanctioned load. In practice it would be concentrated.
+- Household use is above BESCOM's 68 kWh/month average connection by design (a peri-urban stressed transformer is not an average one).
+
 ## Search summary only (the page was not opened in full)
 
 | figure | source | what it says |

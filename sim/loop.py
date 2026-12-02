@@ -37,7 +37,7 @@ import psycopg2.extras
 import requests
 
 from world.feeder import build_feeder, load_scenario
-from world.households import assign_ownership_and_truth, generate_true_load
+from world.households import assign_ownership_and_truth, generate_true_load, unrecorded_load_kw
 from world.pv_truth import assign_pv_truth_params, generate_true_pv
 from world.weather import fetch_scenario_weather, to_15min
 from gateway.network_model import (
@@ -545,7 +545,14 @@ def write_dr_window_events(conn, run_id: str, dr_result: dict, window_start, win
 def build_true_load(feeder, scenario: dict, weather_15min: pd.DataFrame, rng: np.random.Generator,
                     return_truth: bool = False):
     _, truth, ownership = assign_ownership_and_truth(feeder.household, scenario["households"]["shares"], rng)
-    true_load = generate_true_load(feeder.household, ownership, weather_15min, rng)
+    hh_cfg = scenario["households"]
+    true_load = generate_true_load(feeder.household, ownership, weather_15min, rng,
+                                   base_load_frac=tuple(hh_cfg.get("base_load_frac", (0.10, 0.20))))
+    unrec = float(hh_cfg.get("unrecorded_load_frac", 0.0))
+    if unrec > 0:
+        # Unrecorded load is on the feeder (so it heats the transformer and shows on
+        # the busbar sensors) but in nobody's meter, and no programme can shift it.
+        true_load = true_load + unrecorded_load_kw(feeder.household, weather_15min, unrec)
     pv_truth = assign_pv_truth_params(feeder.household, rng)
     lat, lon = scenario["neighbourhood"]["centroid_lat"], scenario["neighbourhood"]["centroid_lon"]
     true_pv = generate_true_pv(feeder.household, pv_truth, lat, lon, weather_15min)

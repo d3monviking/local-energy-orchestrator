@@ -44,7 +44,15 @@ APPLIANCE_RATING_KW = {
     "ac": 1.500,
     "cooler": 0.200,
     "pump": 0.750,
+    # Added for the calibrated scenarios (scenario_calibrated*.yaml); ASSUMED
+    # ratings, see docs/sources.md "Calibrated scenarios". Only used when the
+    # scenario's `shares` names them, so existing scenarios are unchanged.
+    "geyser": 2.000,       # storage water heater, typical element size
+    "washer": 0.500,       # average draw over a wash cycle
+    "ev": 3.300,           # CSTEP: over 90% of 2030 public e-2W chargers are 3.3 kW
+    "irrigation": 3.700,   # 5 HP pump set; BESCOM's IP sets average ~18 kWh/day (KERC)
 }
+EXTRA_KINDS = {"has_geyser": "geyser", "has_washer": "washer", "has_ev": "ev", "has_irrigation": "irrigation"}
 
 IST_OFFSET_HOURS = 5.5  # weather/ts is stored UTC; diurnal behaviour is local (§1.5)
 
@@ -60,6 +68,9 @@ def assign_ownership_and_truth(
     has_cooler = rng.random(n) < shares.get("has_cooler", 0.35)
     has_pump = rng.random(n) < shares.get("has_pump", 0.15)
     has_inverter = rng.random(n) < shares.get("has_inverter", 0.10)
+    # Extra appliances: drawn only when the scenario names them, after the
+    # four draws above, so a scenario without them gets the same world as before.
+    extra_flags = {k: rng.random(n) < shares[k] for k in EXTRA_KINDS if k in shares}
 
     appliance_rows = []
     truth_rows = []
@@ -82,6 +93,12 @@ def assign_ownership_and_truth(
                 {"household_id": row.id, "kind": "pump", "rating_w": APPLIANCE_RATING_KW["pump"] * 1000, "count": 1}
             )
 
+        for flag, kind in EXTRA_KINDS.items():
+            if flag in extra_flags and extra_flags[flag][i]:
+                appliance_rows.append(
+                    {"household_id": row.id, "kind": kind, "rating_w": APPLIANCE_RATING_KW[kind] * 1000, "count": 1}
+                )
+
         persona = choose_persona(py_rng, bool(row.is_business))
         truth_rows.append({
             "household_id": row.id,
@@ -94,6 +111,8 @@ def assign_ownership_and_truth(
 
     ownership = pd.DataFrame({"household_id": household_df["id"], "has_ac": has_ac,
                                "has_cooler": has_cooler, "has_pump": has_pump})
+    for flag, arr in extra_flags.items():
+        ownership[flag] = arr
     return pd.DataFrame(appliance_rows), pd.DataFrame(truth_rows), ownership
 
 
@@ -106,6 +125,7 @@ def generate_true_load(
     ownership: pd.DataFrame,
     weather_15min: pd.DataFrame,
     rng: np.random.Generator,
+    base_load_frac: tuple[float, float] = (0.10, 0.20),
 ) -> pd.DataFrame:
     """15-minute true load in kW for every household over the weather
     series' time range. Returns a wide DataFrame indexed by `ts`, one
@@ -127,7 +147,7 @@ def generate_true_load(
     # Base load: lighting/fans/TV/misc. Morning and evening bumps, staggered
     # per household so 60 households don't peak in perfect lockstep.
     jitter_h = rng.uniform(-0.4, 0.4, size=(n_h, 1))
-    base_scale_kw = sanctioned_kw * rng.uniform(0.10, 0.20, size=(n_h, 1))
+    base_scale_kw = sanctioned_kw * rng.uniform(base_load_frac[0], base_load_frac[1], size=(n_h, 1))
     base_kw = base_scale_kw * (
         0.35
         + 0.5 * _bell(hour_ist, 7.5 + jitter_h, 1.5)
@@ -160,10 +180,47 @@ def generate_true_load(
     business_kw = is_business * sanctioned_kw * 0.30 * business_hours
 
     total_kw = base_kw + fridge_kw + ac_kw + cooler_kw + pump_kw + business_kw
+
+    # Extra appliances (calibrated scenarios only). Each owner gets a fixed
+    # daily habit, drawn once. All schedules are ASSUMPTIONS (docs/sources.md).
+    def _flag(name):
+        return ownership[name].to_numpy()[:, None].astype(float) if name in ownership else None
+
+    if _flag("has_geyser") is not None:   # one ~1 h heating run, early morning
+        start = rng.uniform(5.5, 7.5, size=(n_h, 1))
+        on = ((hour_ist >= start) & (hour_ist < start + 1.0)).astype(float)
+        total_kw = total_kw + _flag("has_geyser") * APPLIANCE_RATING_KW["geyser"] * on
+    if _flag("has_washer") is not None:   # one ~1 h cycle: 60% morning habit, 40% evening habit
+        evening = rng.random(size=(n_h, 1)) < 0.4
+        start = np.where(evening, rng.uniform(18.0, 21.0, size=(n_h, 1)), rng.uniform(7.0, 10.0, size=(n_h, 1)))
+        on = ((hour_ist >= start) & (hour_ist < start + 1.0)).astype(float)
+        total_kw = total_kw + _flag("has_washer") * APPLIANCE_RATING_KW["washer"] * on
+    if _flag("has_ev") is not None:       # one ~1 h evening charge at 3.3 kW
+        start = rng.uniform(19.0, 22.0, size=(n_h, 1))
+        on = ((hour_ist >= start) & (hour_ist < start + 1.0)).astype(float)
+        total_kw = total_kw + _flag("has_ev") * APPLIANCE_RATING_KW["ev"] * on
+    if _flag("has_irrigation") is not None:   # ~5 h daytime run: 3.7 kW x 4.9 h = 18 kWh/day
+        start = rng.uniform(6.0, 10.0, size=(n_h, 1))
+        on = ((hour_ist >= start) & (hour_ist < start + 4.9)).astype(float)
+        total_kw = total_kw + _flag("has_irrigation") * APPLIANCE_RATING_KW["irrigation"] * on
     noise = rng.normal(1.0, 0.05, size=(n_h, n_t))
     total_kw = np.clip(total_kw * noise, 0.03, None)  # small standby floor, never negative
 
     return pd.DataFrame(total_kw.T, index=ts.to_numpy(), columns=household_df["id"].to_numpy()).rename_axis("ts")
+
+
+def unrecorded_load_kw(household_df: pd.DataFrame, weather_15min: pd.DataFrame, frac: float) -> np.ndarray:
+    """Load that reaches the transformer but is not in the consumer records:
+    unauthorised connections and load added beyond what was assessed (CEA O&M
+    guidelines, p. 30; BESCOM's failure-cause list; KERC Ch. 4). Returned as
+    an (n_times, n_households) array: `frac` of each household's sanctioned
+    load, on the ordinary household diurnal shape. `frac` is a FITTED
+    assumption, not a measurement: nothing published measures it.
+    """
+    ts = weather_15min["ts"]
+    hour_ist = (((ts.dt.hour + ts.dt.minute / 60.0) + IST_OFFSET_HOURS) % 24).to_numpy()[:, None]
+    shape = 0.35 + 0.5 * _bell(hour_ist, 7.5, 1.5) + 1.0 * _bell(hour_ist, 20.0, 2.0)
+    return frac * shape * household_df["sanctioned_load_kw"].to_numpy()[None, :]
 
 
 if __name__ == "__main__":
