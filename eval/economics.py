@@ -135,10 +135,17 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     # DFPO is capacity: verified kW cut at the peak instance (run() measures
     # it on the most stressed days), paid per kW-year.
     verified_kw = phys["verified_peak_kw"]
+    # Retail ToD buy/sell on the operator's connection has no KERC basis (no
+    # solar-hour rebate, no credit for discharge into the network). Under the
+    # aggregator contract the battery charges on the DISCOM's programme energy,
+    # which the DISCOM's power-purchase line already carries. Scenarios without
+    # a `contract` section keep the old behaviour.
+    settle = A.get("contract", {}).get("settlement", "retail_tod")
     revenue = {
         "dfpo_capacity": verified_kw * pay,
         "evening_energy": flex_kwh * e_rate,
-        "energy_settlement": float(phys["discharge_h"] @ retail_h - phys["charge_h"] @ retail_h),
+        "energy_settlement": (float(phys["discharge_h"] @ retail_h - phys["charge_h"] @ retail_h)
+                              if settle == "retail_tod" else 0.0),
         "backup_fees": (phys["backup_kwh"] * A["backup"]["fee_rs_per_kwh"]
                         + (n_backup * 12 * A["backup"]["subscription_rs_per_premise_month"] if cfg["battery"] else 0.0)),
     }
@@ -167,17 +174,29 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
 
     r, n = A["finance"]["discount_rate"], A["finance"]["horizon_years"]
     grant = capex_total * A["finance"].get("capital_grant_pct", 0) / 100.0
-    flows = [-(capex_total - grant)] + [net_cash] * n
+    # Year-by-year: the DISCOM's payments (and so the household share) rise
+    # with the contract's indexation; opex rises with cost escalation. Both
+    # default to 0, which reproduces the earlier flat cash flows.
+    ic = A.get("contract", {}).get("indexation_pct", 0) / 100.0
+    eo = A["finance"].get("opex_escalation_pct", 0) / 100.0
+
+    def pv(x: float, g: float) -> float:
+        """Present value of x in year 1, growing g a year, over the horizon."""
+        return float(sum(x * (1 + g) ** (t - 1) / (1 + r) ** t for t in range(1, n + 1)))
+
+    # Capital flows: up-front capex, battery replacements, residual value.
+    asset = [-(capex_total - grant)] + [0.0] * n
     if battery_life:
         k = 1
         while k * battery_life < n:
-            flows[int(np.ceil(k * battery_life))] -= battery_capex
+            asset[int(np.ceil(k * battery_life))] -= battery_capex
             k += 1
         # Straight-line residual value of the pack set still in service at
         # the horizon (a replacement bought in year 7 has years left at 10).
         bought = int(np.ceil((k - 1) * battery_life)) if k > 1 else 0
-        flows[n] += battery_capex * max(0.0, 1 - (n - bought) / battery_life)
-    npv = float(sum(f / (1 + r) ** y for y, f in enumerate(flows)))
+        asset[n] += battery_capex * max(0.0, 1 - (n - bought) / battery_life)
+    asset_pv = float(sum(f / (1 + r) ** y for y, f in enumerate(asset)))
+    npv = asset_pv + pv(revenue_total - payouts, ic) - pv(opex_total, eo)
     payback = (capex_total - grant) / net_cash if net_cash > 0 else None
 
     # ---- DISCOM (vs baseline)
@@ -201,8 +220,15 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     # deferral is reported as a metric, not added (it is the alternative
     # baseline, never both).
     dt_line = {"dt_failures_avoided": (failures_base - failures) * d["dt_replacement_rs"]}
+    # KERC DF/DSM Regulations 2026, Ch. II: savings are grossed up for the
+    # losses between the point of saving and the point of purchase. Import is
+    # measured at the DT's 11 kV side, so only upstream losses are added.
+    kc = A.get("kerc", {})
+    gross_up = 1.0 / ((1 - kc.get("transmission_loss_pct", 0) / 100.0)
+                      * (1 - kc.get("distribution_loss_upstream_pct", 0) / 100.0))
+    eb = kc.get("benefit_escalation_pct", 0) / 100.0
     discom = {
-        "power_purchase_saved": -d_purchase,
+        "power_purchase_saved": -d_purchase * gross_up,
         "dfpo_penalty_avoided": verified_kw * A["dfpo"]["penalty_rs_per_kw_year"],
         **dt_line,
         "paid_to_operator_capacity": -revenue["dfpo_capacity"],
@@ -210,9 +236,23 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
         "energy_settlement_with_operator": -revenue["energy_settlement"],
         "retail_revenue_lost_to_dr": -dr_net_kwh * t["retail_rs_per_kwh"],
     }
-    discom_net = sum(discom.values())
-    # Highest DFPO rate at which the DISCOM still comes out ahead.
-    discom_max_rate = e_rate + discom_net / flex_kwh if flex_kwh > 0 else None
+    discom_net = sum(discom.values())                     # year 1
+    # Over the horizon: benefits escalate at KERC's rate; what the DISCOM pays
+    # the operator rises with the contract's indexation.
+    pay_keys = ("paid_to_operator_capacity", "paid_to_operator_energy", "energy_settlement_with_operator")
+    discom_npv = sum(pv(v, ic if k_ in pay_keys else eb) for k_, v in discom.items())
+    # Highest energy fee at which the DISCOM's NPV is still >= 0 (the DISCOM's
+    # NPV falls linearly in the fee).
+    discom_max_rate = e_rate + discom_npv / (flex_kwh * pv(1.0, ic)) if flex_kwh > 0 else None
+    # KERC's main hurdle test (TRC, reg. 6): total resource costs against
+    # avoided power purchase and avoided distribution costs. Payments between
+    # DISCOM, operator and households are transfers and drop out, and so does
+    # the DFPO incentive/penalty, which is not among KERC's listed benefits.
+    trc_benefits = pv(discom["power_purchase_saved"] + discom["dt_failures_avoided"], eb)
+    trc_costs = -asset_pv + pv(opex_total, eo)
+    kerc_tests = {"gross_up": gross_up, "trc_benefits_pv": trc_benefits, "trc_costs_pv": trc_costs,
+                  "trc_npv": trc_benefits - trc_costs,
+                  "trc_bc_ratio": trc_benefits / trc_costs if trc_costs > 0 else None}
 
     # ---- Households and reliability
     avg_load_kw = base["energy_served_kwh"] / 8760.0
@@ -279,10 +319,11 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
                      "cost_per_household_month": (capex_total / A["finance"]["horizon_years"] + opex_total) / hh_n / 12},
         "discom": {**discom, "net": discom_net, "max_rate_rs_per_kwh": discom_max_rate,
                    "gross_saving": sum(v for k, v in discom.items() if not k.startswith("paid_to") and v > 0),
-                   "npv": discom_net / crf},
+                   "npv": discom_npv},
         # Payments between operator and DISCOM cancel here: if this is
         # negative, no DFPO rate can make both sides whole.
-        "system_npv": npv + discom_net / crf,
+        "system_npv": npv + discom_npv,
+        "kerc_tests": kerc_tests,
         "households": households, "reliability": reliability,
     }
 
@@ -362,7 +403,8 @@ def run(sweep_id: str) -> dict:
               "om_insurance_pct_of_capex": None}
         if cfg["battery"]:
             th["battery_rs_per_kwh"] = _solve(lambda x: -sys_at("capex", "battery_rs_per_kwh", x), 0.0, 50000.0)
-            th["inverter_rs_per_kw"] = _solve(lambda x: -sys_at("capex", "inverter_rs_per_kw", x), 0.0, 50000.0)
+            # Price per inverter unit (economics.yaml capex.inverter_rs_per_unit).
+            th["inverter_rs_per_unit"] = _solve(lambda x: -sys_at("capex", "inverter_rs_per_unit", x), 0.0, 2000000.0)
             th["om_insurance_pct_of_capex"] = _solve(
                 lambda x: -sys_at("opex", "maintenance_pct_of_capex", x), -1.5, 20.0)
             if th["om_insurance_pct_of_capex"] is not None:
@@ -402,12 +444,14 @@ def sensitivity(name, cfg, phys, base, A, n_backup) -> list[dict]:
                       ("Peak power price -30%", {"discom": {"peak_purchase_rs_per_kwh": 0.7}}),
                       ("DFPO penalty -50%", {"dfpo": {"penalty_rs_per_kw_year": 0.5}}),
                       ("Cluster of 5 DTs, not 20", {"operating_model": {"dts_per_operator": 0.25}}),
-                      ("30% capital grant", {"finance": {"capital_grant_pct": None}}),
+                      ("30% capital grant", {"finance": {"capital_grant_pct": ("set", 30.0)}}),
+                      ("Contract indexed 5%/yr", {"contract": {"indexation_pct": ("set", 5.0)}}),
                       ("Household share 0.5", {"operator": {"alpha": 0.5 / A["operator"]["alpha"]}})]:
         A2 = json.loads(json.dumps(A))
         for sec, kv in kw.items():
             for k, f in kv.items():
-                A2[sec][k] = 30.0 if f is None else A2[sec][k] * f
+                # ("set", v) sets an absolute value; a number scales the current one.
+                A2.setdefault(sec, {})[k] = f[1] if isinstance(f, tuple) else A2[sec][k] * f
         r2 = evaluate(name, cfg, phys, base, A2, n_backup)
         sens.append({"case": label, "operator_npv": r2["operator"]["npv"], "discom_net": r2["discom"]["net"],
                      "payback_years": r2["operator"]["payback_years"]})
@@ -464,6 +508,9 @@ if __name__ == "__main__":
               f"evening peak {rel['evening_peak_kw_mean_base']:.0f} -> {rel['evening_peak_kw_mean']:.0f} kW, "
               f"undervoltage cust-h {rel['undervoltage_customer_hours_base']:,.0f} -> {rel['undervoltage_customer_hours']:,.0f}")
         print(f"  max household share for a deal: {o.get('max_alpha_for_deal')}")
+        kt = r["kerc_tests"]
+        print(f"  KERC TRC test: benefits {_fmt(kt['trc_benefits_pv'])}, costs {_fmt(kt['trc_costs_pv'])}, NPV {_fmt(kt['trc_npv'])} "
+              f"(loss gross-up x{kt['gross_up']:.3f}); DISCOM NPV {_fmt(r['discom']['npv'])}")
         print(f"  system NPV (operator + DISCOM, payments cancel): {_fmt(r['system_npv'])}; worth doing if (one at a time): "
               + ", ".join(f"{k} {'>=' if k in ('dfpo_penalty_rs_per_kw_year','peak_purchase_rs_per_kwh') else '<='} {round(v,1)}"
                           for k, v in r["system_thresholds"].items() if v is not None))

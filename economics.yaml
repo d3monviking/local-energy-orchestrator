@@ -74,7 +74,7 @@ dfpo:
   # a payment per verified kWh of evening reduction (battery discharge, SMS
   # DR, AC events, shifted pump load). The deal zone is solved on the
   # energy part.
-  evening_energy_rs_per_kwh: 5.0      # negotiated, inside the deal zone; ~60% of the DISCOM's ~Rs 8/kWh evening-vs-midday saving
+  evening_energy_rs_per_kwh: 5.0      # negotiated contract term (not a researched price); the results report the window the DISCOM and operator can both accept
   payment_rs_per_kw_year: 2000        # research: MERC benchmark Rs 2,000/kW (capacity part of the contract)
   # Verified kW = mean cut in the DT's evening peak on the year's most
   # stressed days (the days a peak-instance measurement would fall on).
@@ -120,8 +120,30 @@ backup:
   subscription_rs_per_premise_month: 150  # research: "small subscription fees" by commercial premises; amount verify
   home_inverter_rs_per_kwh_capacity: 15000  # research: 1 kWh lead-acid home inverter > Rs 15,000, battery every 3-4 yr
 
+kerc:
+  # KERC [Framework for DF/DSM] Regulations 2026 (Notification KERC/DF/DSM/2025-26/1719,
+  # 10.03.2026; arch/media_to_upload1774253459.pdf), Chapter II: how a DISCOM must value a
+  # DF programme before it can recover the cost in tariff.
+  # Savings at the point of use are grossed up for losses: dS / [(1-TL) x (1-DL)].
+  # The sweep measures import on the DT's 11 kV side, so DT and LT losses are already
+  # in it; only the losses upstream of the DT are added here.
+  transmission_loss_pct: 2.95         # KPTCL FY25 actual (approved 2.61-2.71%); secondary source (powerpeakdigest), verify in the KPTCL tariff order
+  distribution_loss_upstream_pct: 3.0 # ASSUMPTION: part of BESCOM's approved 9.40% (FY27, secondary source) that sits on 11 kV lines and substations; replace with BESCOM's voltage-wise loss
+  benefit_escalation_pct: 5           # KERC reg. 6-7: energy and demand savings escalate 5% a year
+  # Not in KERC's tests as a benefit: the DFPO incentive/penalty (reg. 3.4(d)). The TRC
+  # test counts avoided power purchase, avoided distribution costs and avoided
+  # intra-state transmission charges (the last is not modelled).
+
+contract:
+  # The operator is an aggregator appointed by the DISCOM (KERC reg. 3.4(e)) and is paid
+  # a capacity payment (dfpo.payment_rs_per_kw_year) plus an energy service fee
+  # (dfpo.evening_energy_rs_per_kwh). Contract terms, not researched prices.
+  settlement: none                    # none: the battery charges on the DISCOM's programme energy, no retail buy/sell. retail_tod: the old ToD credit (no KERC basis found)
+  indexation_pct: 0                   # yearly increase of the DISCOM's payments; negotiable (KERC escalates the DISCOM's benefits at 5%)
+
 finance:
   capital_grant_pct: 0                # MNRE VGF / CSR / RDSS co-funding, if any
-  discount_rate: 0.10
+  opex_escalation_pct: 5              # ASSUMPTION: wages, insurance, cloud rise yearly; matched to KERC's 5% so neither side is flattered
+  discount_rate: 0.10                 # operator's cost of capital; also used for the DISCOM (KERC says WACC; BESCOM's not looked up)
   horizon_years: 10
   target_payback_years: 5
