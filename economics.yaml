@@ -81,7 +81,13 @@ dfpo:
   verification_top_day_share: 0.10
 
 discom:
-  # IEX prices the DISCOM avoids / pays, by hour (research [8-10]).
+  # What the DISCOM avoids paying for power. Each simulated day is priced at that
+  # day's IEX day-ahead prices, hour by hour (arch/iex_prices/, 1 Oct 2025 - 1 Nov 2026,
+  # built by `python -m eval.iex_prices`). The three bands below are used only when
+  # price_file is absent; peak_purchase_rs_per_kwh is then overwritten in the results
+  # with the mean evening price of the simulated days.
+  price_file: eval/data/iex_dam_hourly.csv
+  evening_price_scale: 1.0            # multiplies the evening (peak_hours_ist) prices; for sensitivity only
   peak_purchase_rs_per_kwh: 7.85      # IEX DAM 18-22 h mean, avg of Apr-May Rs 8.59 and Nov-Dec Rs 7.10 (arch/DAM_Market Snapshot*.xlsx; docs/sources.md). Rs 10 is the cap, hit in 35% of Apr-May blocks
   solar_hours_purchase_rs_per_kwh: 1.40  # IEX DAM 10-16 h mean, avg of Apr-May Rs 1.36 and Nov-Dec Rs 1.44 (measured)
   avg_purchase_rs_per_kwh: 4.71        # IEX DAM all-block mean, avg of Apr-May Rs 5.25 and Nov-Dec Rs 4.16 (measured); KERC FY24 BESCOM average purchase cost was Rs 5.27
@@ -127,8 +133,8 @@ kerc:
   # Savings at the point of use are grossed up for losses: dS / [(1-TL) x (1-DL)].
   # The sweep measures import on the DT's 11 kV side, so DT and LT losses are already
   # in it; only the losses upstream of the DT are added here.
-  transmission_loss_pct: 2.95         # KPTCL FY25 actual (approved 2.61-2.71%); secondary source (powerpeakdigest), verify in the KPTCL tariff order
-  distribution_loss_upstream_pct: 3.0 # ASSUMPTION: part of BESCOM's approved 9.40% (FY27, secondary source) that sits on 11 kV lines and substations; replace with BESCOM's voltage-wise loss
+  transmission_loss_pct: 2.816        # KPTCL approved FY2026-27 (KPTCL Tariff Order 2025, Table 5.3: 2.866 / 2.816 / 2.766 for FY26-28); owner's research, via the reproductions in the ESCOM and HRECS tariff orders, primary not opened
+  distribution_loss_upstream_pct: 2.76 # BESCOM HT (11 kV) wheeling loss approved in the KERC Combined ESCOM Tariff Order 2025, s. 6.10; owner's research via ClimeQuant tracker, primary not opened. DT and LT losses are in the power flow
   benefit_escalation_pct: 5           # KERC reg. 6-7: energy and demand savings escalate 5% a year
   # Not in KERC's tests as a benefit: the DFPO incentive/penalty (reg. 3.4(d)). The TRC
   # test counts avoided power purchase, avoided distribution costs and avoided

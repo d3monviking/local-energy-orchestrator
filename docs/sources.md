@@ -203,3 +203,38 @@ Mean Rs 5.25/kWh; **1,030 of 2,976 blocks (35%) at the Rs 10 cap**. Hourly mean:
 Seasonal comparison of the daily evening-minus-midday spread: Apr-May **7.24** vs Nov-Dec **5.66**. The model's 10 - 1.91 = 8.09 sits above both; the average of the two months is about 6.45. Two 31-day windows only; no monsoon month yet. The evening peak moves later in summer (19-23 h vs 17-19 h in winter), which matters for the battery's discharge window.
 
 ### Inverter price (owner, 2 Dec 2026): "15 kW inverter around Rs 2.5-3 L" - owner's reading of listings, no document. The model has Rs 1.2 L per unit.
+
+## Third round (2026-12-03): KERC DF/DSM text, loss figures, full-year IEX prices
+
+### KERC [Framework for DF/DSM] Regulations 2026 (`arch/media_to_upload1774253459.pdf`, read)
+Notification KERC/DF/DSM/2025-26/1719, 10.03.2026, Karnataka Gazette; replaces the 2015 DSM regulations.
+- DFPO, % of previous year's peak: FY27 0.5%, FY28 1.0%, FY29 1.5%, FY30 2.0% (reg. 3.4(c)). No one-hour or top-10-day rule (unlike MERC); the licensee proposes measurement, an empanelled Independent Verification Agency checks it, and IVAs must be separate from aggregators.
+- Incentive and disincentive INR 0.20 Cr per MW over/under the DFPO (reg. 3.4(d)) = Rs 2,000/kW.
+- Aggregator: "registered with the Distribution Licensee" for DR, DG, storage (def. 2); programmes may run "through the Aggregators appointed by them" (3.4(e)). Listed programmes include behind-the-meter batteries, ACs, and time-based pumping for village drinking-water schemes. No registration fee stated.
+- Funding: costs go in the MYT capex/ARR, recoverable only if the programme passes the TRC test (main hurdle) and RIM test (reg. 4-7). In those tests: savings at the point of use are grossed up by 1/[(1-TL)(1-DL)]; benefits escalate 5% a year; discount at WACC; life = warrantied life; avoided cost = weighted average of the highest marginal cost of the top 10% of the energy stack (SCT: Rs 10/kWh). The DFPO incentive/penalty is not among the listed benefits.
+
+### Losses (owner's research, via secondary reproductions; primary orders not opened)
+- KPTCL transmission loss approved, KPTCL Tariff Order 2025 Table 5.3: FY26 2.866%, FY27 2.816%, FY28 2.766%.
+- BESCOM HT (11 kV) wheeling loss 2.76%, KERC Combined ESCOM Tariff Order 2025 s. 6.10 (an earlier open-access benchmark was 2.58%).
+- Not used: a quoted "Rs 8.32/kWh evening marginal cost" for BESCOM, from an unnamed analysis.
+
+### IEX day-ahead market, full year (`arch/iex_prices/`, 13 monthly exports, 1 Oct 2025 to 1 Nov 2026, all 397 days complete)
+Built into `eval/data/iex_dam_hourly.csv` by `python -m eval.iex_prices`; the economics prices each simulated day at its own hourly prices. Monthly means (Rs/kWh, evening = 18-23 h, midday = 10-16 h):
+
+| month | all | evening | midday | spread | hours at cap |
+|---|---:|---:|---:|---:|---:|
+| 2025-10 | 2.67 | 4.73 | 1.22 | 3.51 | 1% |
+| 2025-11 | 3.07 | 4.76 | 1.65 | 3.11 | 4% |
+| 2025-12 | 3.92 | 5.26 | 2.80 | 2.46 | 6% |
+| 2026-01 | 3.86 | 5.35 | 2.67 | 2.68 | 5% |
+| 2026-02 | 3.58 | 4.66 | 2.25 | 2.41 | 2% |
+| 2026-03 | 4.20 | 6.32 | 1.96 | 4.36 | 7% |
+| 2026-04 | 5.26 | 8.26 | 1.45 | 6.82 | 28% |
+| 2026-05 | 4.88 | 8.36 | 1.53 | 6.83 | 25% |
+| 2026-06 | 5.17 | 8.10 | 1.59 | 6.51 | 28% |
+| 2026-07 | 5.00 | 8.28 | 1.44 | 6.84 | 27% |
+| 2026-08 | 4.88 | 8.68 | 1.54 | 7.13 | 25% |
+| 2026-09 | 7.34 | 9.88 | 2.73 | 7.15 | 59% |
+| 2026-10 | 6.66 | 9.18 | 2.37 | 6.81 | 48% |
+
+The 84 simulated days average Rs 4.29 overall, Rs 6.77 evening, Rs 1.81 midday. The winter of 2025-26 had a spread of about Rs 2.5-3.5; from April 2026 it is about Rs 6.8-7.2, and the Nov-Dec 2026 window read earlier had 5.66. Prices rose through 2026, so a forward year may look more like the recent months than the simulated one.

@@ -42,9 +42,21 @@ def load_assumptions() -> dict:
     return yaml.safe_load(open(HERE.parent / "economics.yaml"))
 
 
-def annual_physical(sweep: dict) -> dict[str, dict]:
-    """Per configuration: annualised sums and 24-hour profiles."""
+def annual_physical(sweep: dict, prices: dict[str, list[float]] | None = None,
+                    evening: tuple[int, int] = (18, 23)) -> dict[str, dict]:
+    """Per configuration: annualised sums and 24-hour profiles.
+
+    With `prices` ({ISO date: 24 hourly Rs/kWh}, eval/iex_prices.load), each
+    simulated day's grid import is also priced at that day's IEX prices and
+    kept as two sums: evening hours (`evening`, IST) and all other hours.
+    """
     scale = sweep["params"]["scale_to_year"]
+    eve = np.array([evening[0] <= h < evening[1] for h in range(24)])
+    if prices is not None:
+        missing = sorted({r["day"] for r in sweep["rows"]} - set(prices))
+        if missing:
+            raise ValueError(f"no IEX prices for {len(missing)} simulated days, e.g. {missing[:3]}; "
+                             f"add the months to arch/iex_prices/ and run python -m eval.iex_prices")
     out: dict[str, dict] = {}
     for r in sweep["rows"]:
         m, c = r["metrics"], r["config"]
@@ -59,6 +71,10 @@ def annual_physical(sweep: dict) -> dict[str, dict]:
             a["dr_offered_rs"][k] = a["dr_offered_rs"].get(k, 0.0) + v * scale
         a["dr_reduction_kw_sum"] += m["dr"].get("reduction_kw", 0.0)
         a["import_h"] += np.array(m["import_kwh_by_hour"]) * scale
+        if prices is not None:
+            cost = np.array(m["import_kwh_by_hour"]) * np.array(prices[r["day"]]) * scale
+            a["import_cost_eve"] = a.get("import_cost_eve", 0.0) + float(cost[eve].sum())
+            a["import_cost_oth"] = a.get("import_cost_oth", 0.0) + float(cost[~eve].sum())
         a["charge_h"] += np.array(m["charge_kwh_by_hour"]) * scale
         a["discharge_h"] += np.array(m["discharge_kwh_by_hour"]) * scale
         for k in ("overload_hours", "overload_kvah", "aging_hours", "loss_kwh", "cust_min_under", "cust_min_over",
@@ -112,9 +128,12 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
 
     # Tariff the operator's own connection sees, hour by hour.
     retail_h = t["retail_rs_per_kwh"] * (1 + peak * t["tod_peak_surcharge_pct"] / 100 - solar * t["tod_solar_rebate_pct"] / 100)
-    # DISCOM's marginal purchase price, hour by hour.
-    purchase_h = np.where(peak, d["peak_purchase_rs_per_kwh"], np.where(solar, d["solar_hours_purchase_rs_per_kwh"],
-                                                                         d["avg_purchase_rs_per_kwh"]))
+    # DISCOM's marginal purchase price, hour by hour (fallback when no IEX
+    # day-by-day prices are loaded). evening_price_scale scales the evening
+    # price in both paths (sensitivity and threshold).
+    eps = d.get("evening_price_scale", 1.0)
+    purchase_h = np.where(peak, eps * d["peak_purchase_rs_per_kwh"], np.where(solar, d["solar_hours_purchase_rs_per_kwh"],
+                                                                               d["avg_purchase_rs_per_kwh"]))
 
     discharge_kwh = float(phys["discharge_h"].sum())
     charge_kwh = float(phys["charge_h"].sum())
@@ -200,7 +219,12 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     payback = (capex_total - grant) / net_cash if net_cash > 0 else None
 
     # ---- DISCOM (vs baseline)
-    d_purchase = float((phys["import_h"] - base["import_h"]) @ purchase_h)          # + = costs more
+    if "import_cost_eve" in phys and "import_cost_eve" in base:
+        # Each simulated day priced at that day's IEX day-ahead prices.
+        d_purchase = (eps * (phys["import_cost_eve"] - base["import_cost_eve"])
+                      + phys["import_cost_oth"] - base["import_cost_oth"])            # + = costs more
+    else:
+        d_purchase = float((phys["import_h"] - base["import_h"]) @ purchase_h)      # + = costs more
     dr_net_kwh = (phys["dr_verified_kwh"] - phys["dr_rebound_kwh"] + phys["dr_ac_curtail_kwh"]
                   - phys["dr_precool_kwh"] - phys["dr_ac_rebound_kwh"])  # pump shifts move energy, don't remove it
     failures_base = base["aging_hours"] / d["dt_normal_life_hours"]
@@ -341,7 +365,19 @@ def _solve(f, lo: float, hi: float) -> float | None:
 def run(sweep_id: str) -> dict:
     sweep = json.load(open(HERE / "results" / f"{sweep_id}.json"))
     A = load_assumptions()
-    phys = annual_physical(sweep)
+    price_file = A["discom"].get("price_file")
+    prices = None
+    if price_file:
+        from eval.iex_prices import load as load_prices
+        prices = load_prices(HERE.parent / price_file)
+    phys = annual_physical(sweep, prices, tuple(A["tariffs"]["peak_hours_ist"]))
+    if prices is not None:
+        # The evening price the results quote: simple mean of the evening
+        # hours over the simulated days (what evening_price_scale multiplies).
+        lo_, hi_ = A["tariffs"]["peak_hours_ist"]
+        A["discom"]["peak_purchase_rs_per_kwh"] = float(np.mean(
+            [prices[day][h] for day in {r["day"] for r in sweep["rows"]} for h in range(lo_, hi_)]))
+        A["discom"]["price_source"] = f"{price_file}: each simulated day at its own IEX DAM prices"
     configs = sweep["params"]["configs"]
     n_backup = len(sweep["params"]["backup_premises"])
     from eval.sweep import smart_enrolment
@@ -399,7 +435,10 @@ def run(sweep_id: str) -> dict:
             A2 = json.loads(json.dumps(A)); A2[sec][key] = val
             return evaluate(name, cfg, phys[name], base, A2, n_backup)["system_npv"]
         th = {"dfpo_penalty_rs_per_kw_year": _solve(lambda x: sys_at("dfpo", "penalty_rs_per_kw_year", x), 0.0, 200000.0),
-              "peak_purchase_rs_per_kwh": _solve(lambda x: sys_at("discom", "peak_purchase_rs_per_kwh", x), 0.0, 200.0),
+              # Reported as an evening price: the scale on the evening prices
+              # at which the arrangement breaks even, times their mean.
+              "peak_purchase_rs_per_kwh": (lambda s_: s_ * A["discom"]["peak_purchase_rs_per_kwh"] if s_ is not None else None)(
+                  _solve(lambda x: sys_at("discom", "evening_price_scale", x), 0.0, 20.0)),
               "om_insurance_pct_of_capex": None}
         if cfg["battery"]:
             th["battery_rs_per_kwh"] = _solve(lambda x: -sys_at("capex", "battery_rs_per_kwh", x), 0.0, 50000.0)
@@ -441,7 +480,7 @@ def sensitivity(name, cfg, phys, base, A, n_backup) -> list[dict]:
                       ("Battery price +30%", {"capex": {"battery_rs_per_kwh": 1.3}}),
                       ("Cycle life -30%", {"battery": {"cycle_life_efc": 0.7}}),
                       ("Cycle life +30%", {"battery": {"cycle_life_efc": 1.3}}),
-                      ("Peak power price -30%", {"discom": {"peak_purchase_rs_per_kwh": 0.7}}),
+                      ("Peak power price -30%", {"discom": {"evening_price_scale": 0.7}}),
                       ("DFPO penalty -50%", {"dfpo": {"penalty_rs_per_kw_year": 0.5}}),
                       ("Cluster of 5 DTs, not 20", {"operating_model": {"dts_per_operator": 0.25}}),
                       ("30% capital grant", {"finance": {"capital_grant_pct": ("set", 30.0)}}),
@@ -451,7 +490,7 @@ def sensitivity(name, cfg, phys, base, A, n_backup) -> list[dict]:
         for sec, kv in kw.items():
             for k, f in kv.items():
                 # ("set", v) sets an absolute value; a number scales the current one.
-                A2.setdefault(sec, {})[k] = f[1] if isinstance(f, tuple) else A2[sec][k] * f
+                A2.setdefault(sec, {})[k] = f[1] if isinstance(f, tuple) else A2[sec].get(k, 1.0) * f
         r2 = evaluate(name, cfg, phys, base, A2, n_backup)
         sens.append({"case": label, "operator_npv": r2["operator"]["npv"], "discom_net": r2["discom"]["net"],
                      "payback_years": r2["operator"]["payback_years"]})
