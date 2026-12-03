@@ -108,7 +108,7 @@ discom:
   count_deferral: false               # true: credit deferred augmentation (PV) instead of failures avoided when larger; off until dt_augmentation_rs is verified
   dt_augmentation_rs: 174000          # owner's research 2026-12-04: BESCOM SoR cost data, complete 63 kVA (5-star) DT system Rs 1.45-1.74 L; 100/160 kVA and net-of-salvage upgrade cost not found, so this is a lower bound (was Rs 5.05 L, unverified)
   load_growth_pct_per_year: 3         # verify: BESCOM LT domestic load growth
-  dt_failure_repair_hours: 48         # verify: KERC Standards of Performance, rural DT replacement time
+  dt_failure_repair_hours: 24          # BESCOM to KERC (Tariff Order 2023, APR FY22, arch/70511683892826.pdf): buffer stock of 7,560 DTs kept 'to replace failed transformers within 24 hours, both in urban and rural areas' (was 48, unverified)
   value_of_lost_load_rs_per_kwh: 40   # verify: used for the societal outage value only
   technical_loss_pct: 9.13            # research: BESCOM AT&C FY 2023-24 (context; losses are computed by the power flow)
 
