@@ -5,6 +5,7 @@ export { default as Activity } from 'lucide-react-native/icons/activity';
 export { default as BatteryCharging } from 'lucide-react-native/icons/battery-charging';
 export { default as Bell } from 'lucide-react-native/icons/bell';
 export { default as CalendarClock } from 'lucide-react-native/icons/calendar-clock';
+export { default as CalendarX } from 'lucide-react-native/icons/calendar-x';
 export { default as ChartColumn } from 'lucide-react-native/icons/chart-column';
 export { default as ChevronLeft } from 'lucide-react-native/icons/chevron-left';
 export { default as ChevronRight } from 'lucide-react-native/icons/chevron-right';

@@ -32,7 +32,7 @@ Served by `cloud/routes/household.py`. Owner: Household stream. Consumers: the A
 - `tonight` is the best 2-hour evening window of the day-ahead forecast. It is null before the forecast is issued (D-1 19:30 IST) and after the peak has passed. `stress` is peak kW / transformer kVA: ≥ 0.9 high, ≥ 0.7 medium.
 - `next_action` priority: backup limit, then an open DR offer, then an automated event that can still be overridden.
 - `tonight` also has `confidence` (`high` / `medium` / `low`, from the p10–p90 band at the peak relative to p50) and `hourly`: the forecast strip, one entry per full IST hour of the day (06:00–04:00), `{"start", "p10_kw", "p50_kw", "p90_kw", "stress"}`, transformer total.
-- `scheduled_cut`: a DISCOM load-shedding notice, `{"notified_at", "start", "end", "reason"}`, from the notice until the cut ends; else null.
+- `scheduled_cut`: a DISCOM load-shedding notice, `{"notified_at", "start", "end", "reason", "cancelled_at"}`, from the notice until the cut ends; else null. Read from the run's `load_shedding_notice` events and from `shedding_notice` (cuts posted to the cloud). `cancelled_at` is set once the DISCOM has called the cut off (the card stays, marked cancelled, until the cut's end); else null.
 - `battery`: the community battery block on this home's phase at `at` (its last dispatch step by then), `{"block_id", "phase", "as_of", "soc_pct", "kwh", "capacity_kwh", "usable_pct", "mode", "state"}` with `state` `charging` / `discharging` / `idle`; `usable_pct` is the share left above the controller's floor. Null for runs without LEO.
 
 ### `GET /api/household/{id}/alerts?run_id&at&since`

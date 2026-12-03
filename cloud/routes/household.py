@@ -8,7 +8,6 @@ endpoints the web citizen page still uses (deprecated by C-3).
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Body, Header, HTTPException
@@ -60,16 +59,11 @@ async def dr_eligibility_check(
     first). Runs the real (sync, psycopg2-based) selection logic in a
     worker thread since this service's pool is asyncpg.
     """
-    import psycopg2
     from datetime import date as date_cls
     from cloud.dr_engine.selection import eligible_households
 
     def _check() -> bool:
-        conn = psycopg2.connect(
-            host=os.environ.get("POSTGRES_HOST", "localhost"), port=int(os.environ.get("POSTGRES_PORT", "5432")),
-            user=os.environ.get("POSTGRES_USER", "leo"), password=os.environ.get("POSTGRES_PASSWORD", "leo"),
-            dbname=os.environ.get("POSTGRES_DB", "leo"),
-        )
+        conn = db.sync_connect()
         try:
             eligible_pool = eligible_households(conn, phase, date_cls.fromisoformat(event_date), window_start_hour, window_end_hour, run_id="normal")
             return any(hh.household_id == household_id for hh in eligible_pool)
@@ -441,16 +435,33 @@ async def _auto_events(conn, c: _Ctx) -> list[dict]:
 
 
 async def _scheduled_cut(conn, c: _Ctx) -> dict | None:
-    """A DISCOM load-shedding notice, from when it was issued until the cut ends."""
-    notices = await _events(conn, c, "load_shedding_notice")
-    if not notices:
+    """A DISCOM planned cut, from its notice until it ends. Two sources: the
+    run's own notice events (what the gateway announced), and the cuts posted
+    to the cloud (`shedding_notice`, live days), which also say when one was
+    cancelled and cover a cut announced on the previous day's run. A
+    cancelled cut is still returned, with `cancelled_at`, until its end."""
+    cuts = []
+    for n in await _events(conn, c, "load_shedding_notice"):
+        p = n["payload"]
+        start, end = _parse_ts(p.get("scheduled_start")), _parse_ts(p.get("scheduled_end"))
+        if start is not None and end is not None:
+            cuts.append({"notified_at": n["ts"], "start": start, "end": end, "reason": p.get("reason"), "cancelled_at": None})
+    posted = await conn.fetch("SELECT notice_ts, start_ts, end_ts, reason, cancelled_at FROM shedding_notice "
+                              "WHERE notice_ts <= $1 AND end_ts > $1 ORDER BY notice_ts", c.cutoff)
+    for r in posted:
+        cancelled = r["cancelled_at"] if r["cancelled_at"] is not None and r["cancelled_at"] <= c.cutoff else None
+        same = next((x for x in cuts if x["start"] == r["start_ts"] and x["end"] == r["end_ts"]), None)
+        if same is not None:
+            same["cancelled_at"] = cancelled
+        else:
+            cuts.append({"notified_at": r["notice_ts"], "start": r["start_ts"], "end": r["end_ts"],
+                         "reason": r["reason"] or None, "cancelled_at": cancelled})
+    live = [x for x in cuts if c.cutoff < x["end"]]
+    if not live:
         return None
-    n = notices[-1]
-    p = n["payload"]
-    start, end = _parse_ts(p.get("scheduled_start")), _parse_ts(p.get("scheduled_end"))
-    if start is None or end is None or c.cutoff >= end:
-        return None
-    return {"notified_at": _iso(n["ts"]), "start": _iso(start), "end": _iso(end), "reason": p.get("reason")}
+    n = max(live, key=lambda x: x["notified_at"])
+    return {"notified_at": _iso(n["notified_at"]), "start": _iso(n["start"]), "end": _iso(n["end"]),
+            "reason": n["reason"], "cancelled_at": _iso(n["cancelled_at"])}
 
 
 async def _batteries(conn, c: _Ctx) -> list[dict]:

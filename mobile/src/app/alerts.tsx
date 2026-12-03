@@ -2,7 +2,7 @@
 // marks the shown alerts read (at the replay moment).
 import { router } from 'expo-router';
 import {
-  BatteryCharging, CalendarClock, ChevronRight, Droplets, Fan, Plug, PlugZap, ShieldCheck, TriangleAlert, Zap, type LucideIcon,
+  BatteryCharging, CalendarClock, CalendarX, ChevronRight, Droplets, Fan, Plug, PlugZap, ShieldCheck, TriangleAlert, Zap, type LucideIcon,
 } from '@/icons';
 import { useEffect, useRef } from 'react';
 import { View } from 'react-native';
@@ -16,6 +16,7 @@ import { colors, space } from '@/theme';
 
 const KIND: Record<string, { icon: LucideIcon; tone: Tone }> = {
   load_shedding_notice: { icon: CalendarClock, tone: 'warning' },
+  load_shedding_cancelled: { icon: CalendarX, tone: 'neutral' },
   grid_loss: { icon: PlugZap, tone: 'danger' },
   overload_trip: { icon: TriangleAlert, tone: 'danger' },
   grid_return: { icon: Plug, tone: 'success' },

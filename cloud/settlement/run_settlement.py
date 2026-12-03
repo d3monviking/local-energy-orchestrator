@@ -22,12 +22,9 @@ that, there's just only one day to settle yet.
 
 from __future__ import annotations
 
-import os
 from datetime import date as date_cls
 
 import pandas as pd
-import psycopg2
-import psycopg2.extras
 
 from cloud.settlement.streams import stream1_absorption_payments, stream2_discharge_rebate
 from cloud.settlement.budget import compute_payout_budget, scale_claims_to_budget
@@ -53,7 +50,7 @@ PUMP_FEE_RS_PER_MONTH = _ECON["smart_dr"]["pump_fee_rs_per_month"]
 # 1/365 of it per settled day, so one event day's AC payments can't use
 # up the pool (they did when the budget was the day's own revenue: a
 # Rs 0 day for every solar and battery payment). The file is the sweep's
-# output and not in git; without it, fall back to the single-day proxy.
+# output and not in git; without it, fall back to a monthly pool from the day's revenue.
 ECON_YEAR_PATH = Path(__file__).resolve().parents[2] / "eval" / "results" / "econ_year.json"
 
 
@@ -124,11 +121,8 @@ def settle_automated_dr(conn, run_id: str, plan_date: date_cls) -> tuple[pd.Data
 
 
 def db_connect():
-    return psycopg2.connect(
-        host=os.environ.get("POSTGRES_HOST", "localhost"), port=int(os.environ.get("POSTGRES_PORT", "5432")),
-        user=os.environ.get("POSTGRES_USER", "leo"), password=os.environ.get("POSTGRES_PASSWORD", "leo"),
-        dbname=os.environ.get("POSTGRES_DB", "leo"),
-    )
+    from cloud.db import sync_connect   # DATABASE_URL (hosted) or the POSTGRES_* variables
+    return sync_connect()
 
 
 def _clear_existing_ledger(conn, run_ids: list[str]) -> None:
@@ -260,7 +254,7 @@ def settle_normal_day(conn, plan_date: date_cls, feeder_phase_by_hhid: dict[str,
         budget_paise = compute_payout_budget(dfpo_paise * PERIOD_DAYS, alpha=ALPHA)
         scaled_claims, scaling_factor = scale_claims_to_budget(claims, dr_incentives_paise, budget_paise)
         print(f"WARNING: {ECON_YEAR_PATH} not found (run eval/sweep.py + eval/economics.py); "
-              f"single-day budget: revenue={monthly_revenue_paise}p budget={budget_paise}p scaling_factor={scaling_factor:.3f}")
+              f"fallback monthly pool (one day's revenue x {PERIOD_DAYS}): budget={budget_paise}p scaling_factor={scaling_factor:.3f}")
 
     writer = LedgerWriter()
     if len(incentives_df):

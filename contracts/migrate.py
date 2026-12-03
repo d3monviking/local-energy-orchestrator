@@ -9,6 +9,7 @@ been merged; a fix is a new migration.
 
     POSTGRES_PORT=5433 python contracts/migrate.py      # apply pending
     POSTGRES_PORT=5433 python contracts/migrate.py --status
+    DATABASE_URL=postgresql://...?sslmode=require python contracts/migrate.py
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ NAME = re.compile(r"^(\d{3})_[ab]_[a-z0-9_]+\.sql$")
 
 
 def connect():
+    if os.environ.get("DATABASE_URL"):            # a hosted database's one URL (e.g. Neon, with sslmode=require)
+        return psycopg2.connect(os.environ["DATABASE_URL"])
     return psycopg2.connect(
         host=os.environ.get("POSTGRES_HOST", "localhost"), port=int(os.environ.get("POSTGRES_PORT", "5432")),
         user=os.environ.get("POSTGRES_USER", "leo"), password=os.environ.get("POSTGRES_PASSWORD", "leo"),

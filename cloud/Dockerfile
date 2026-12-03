@@ -15,4 +15,5 @@ COPY eval/__init__.py eval/thermal.py eval/
 COPY cloud/ cloud/
 
 ENV PYTHONPATH=/app
-CMD ["uvicorn", "cloud.api:app", "--host", "0.0.0.0", "--port", "8030"]
+# A host such as Render says which port to listen on in $PORT; docker-compose leaves it unset (8030).
+CMD ["sh", "-c", "exec uvicorn cloud.api:app --host 0.0.0.0 --port ${PORT:-8030}"]

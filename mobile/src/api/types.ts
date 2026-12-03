@@ -38,7 +38,7 @@ export type Tonight = {
 
 export type Stress = 'low' | 'medium' | 'high';
 
-export type ScheduledCut = { notified_at: string; start: string; end: string; reason: string | null };
+export type ScheduledCut = { notified_at: string; start: string; end: string; reason: string | null; cancelled_at: string | null };
 
 export type Battery = {
   block_id: string;
