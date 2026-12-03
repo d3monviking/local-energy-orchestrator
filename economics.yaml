@@ -106,7 +106,7 @@ discom:
   # rating, augmentation is deferred until load growth uses up the margin.
   # Counted INSTEAD of failures avoided, never as well.
   count_deferral: false               # true: credit deferred augmentation (PV) instead of failures avoided when larger; off until dt_augmentation_rs is verified
-  dt_augmentation_rs: 505000          # research lower bound (a 100 kVA unit); verify for 160/250 kVA + LT works
+  dt_augmentation_rs: 174000          # owner's research 2026-12-04: BESCOM SoR cost data, complete 63 kVA (5-star) DT system Rs 1.45-1.74 L; 100/160 kVA and net-of-salvage upgrade cost not found, so this is a lower bound (was Rs 5.05 L, unverified)
   load_growth_pct_per_year: 3         # verify: BESCOM LT domestic load growth
   dt_failure_repair_hours: 48         # verify: KERC Standards of Performance, rural DT replacement time
   value_of_lost_load_rs_per_kwh: 40   # verify: used for the societal outage value only

@@ -272,3 +272,14 @@ The planner water-fills on load + k x day-ahead IEX price (`gateway/orchestrator
 
 ### AC control is not a lever in these worlds (round 3, provisional run)
 Automated AC curtailment acts only on DR event days (top 5% of forecast evening peaks, ~20 a year), for 2 hours, and only when the battery cannot cover the excess. AC duty rises with temperature above 26 C, and evenings near Bengaluru are mild, so the sampled year had 5 event days with 0-60 kWh curtailed in total (rural: no AC running at event time; 4 homes own one). In battery designs no event fired at all. AC enrolment from 10% to 75% made no visible difference. Pump shifting is larger but still small (0.5-0.75 kWh per pump-day).
+
+## Owner's research, 2026-12-04: system peak, capacity, upgrade cost, loss incentive, grants
+
+- **System peak:** Karnataka's peak stress is March-April, early evening, when solar drops off (Down To Earth; KPTCL SLDC load curves). Evening cuts therefore coincide with system scarcity. CEA Resource Adequacy Plan for Karnataka 2025-26 to 2035-36 (v3.0, Jan 2026) projects ~8,913 MU (4.4%) unserved energy by 2035-36 under likely contracted capacity.
+- **Transmission charge allocation:** no single rule found; KERC sets KPTCL's ARR and apportions it among ESCOMs in tariff orders.
+- **Capacity cost benchmark (new capacity):** 2-hour standalone BESS tenders 2025-26 at Rs 1.48-2.9 lakh/MW/month = **Rs 1,780-3,480 per kW-yr** (Rs 2.3 L benchmark = Rs 2,760); 4-hour Rs 2.85 L/MW/month = Rs 3,420 per kW-yr (IEEFA-JMK; pv magazine India). Most are VGF-backed. Note 1 lakh/MW/month = Rs 100/kW-month.
+- **Average fixed cost (approved FY27, Annexure-2(b)):** capacity charges Rs 10,718 Cr (thermal Rs 5,961 Cr, transmission and GNA Rs 4,727 Cr) of Rs 29,102 Cr; about Rs 13,200/kW-yr of BESCOM's ~8,128 MW peak. Existing contracts; not avoidable by a peak cut.
+- **DT cost:** BESCOM SoR cost data: complete 63 kVA 5-star DT system Rs 1.45-1.74 lakh. 63->100 and 100->160 kVA upgrade costs not listed separately. `dt_augmentation_rs` set to Rs 1.74 L as a lower bound.
+- **Loss incentive:** KERC MYT Regulations 2024 (control period FY26-30); APR orders compute an incentive/penalty for distribution loss against target. Sharing percentage not yet read.
+- **Grants:** Union Cabinet, 4 Nov 2026: Rs 14,500 Cr VGF for 92 GWh storage (30 GWh BESS), grid-scale only; no distribution-transformer-level grant found.
+- **Not found:** transformer-wise residential losses (BEE FY24 audit), rural feeder SAIDI, household inverter ownership.
