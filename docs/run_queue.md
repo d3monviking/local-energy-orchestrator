@@ -11,3 +11,7 @@
    dr_system (no battery) and leo_60_15 + dr_system. Needs a sweep.py change (event-day rule, offer sizing, value).
 3. Economics-only (minutes, no sim): household payout only for real contributions (solar absorbed, DR responses) instead of
    the 20% budget; repair time 24 h; rerun r3report.
+4. **Huang et al. reference-trajectory planner (planner_cvx.py + irt.py).** Built but never run in the sweeps or the live
+   gateway (too slow with per-interval power-flow limits). Try it as the dispatch with IEX prices in place of ToD, a fixed
+   per-phase rating limit (no extra power flows) and an overload penalty, against plain and price-aware, on one region
+   first. It is the principled version of "price-aware without hurting the transformer".
