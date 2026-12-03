@@ -22,12 +22,12 @@ When each alert goes out (simulated time):
 from __future__ import annotations
 
 import argparse
-import os
 import time
 from datetime import timedelta
 
 import psycopg2
 
+from cloud.db import sync_connect
 from cloud.dr_engine.selection import offer_dedupe_key, send_offers
 from cloud.messaging import notify, resolve_audience
 
@@ -40,11 +40,7 @@ OFFER_NOTICE = timedelta(hours=20)   # sim/loop.py runs the DR event with hours_
 
 
 def connect():
-    return psycopg2.connect(
-        host=os.environ.get("POSTGRES_HOST", "localhost"), port=int(os.environ.get("POSTGRES_PORT", "5432")),
-        user=os.environ.get("POSTGRES_USER", "leo"), password=os.environ.get("POSTGRES_PASSWORD", "leo"),
-        dbname=os.environ.get("POSTGRES_DB", "leo"),
-    )
+    return sync_connect()
 
 
 def _scope_audience(conn, scope: str | None):
@@ -148,6 +144,27 @@ def dispatch_alerts(conn, run_id: str) -> int:
         audience, kind, payload, at = planned
         created += len(notify(conn, run_id, audience, kind, payload, at=at, dedupe_key=f"event-{ev['id']}"))
     created += sync_offers(conn, run_id)
+    created += cancellation_alerts(conn, run_id)
+    return created
+
+
+def cancellation_alerts(conn, run_id: str) -> int:
+    """A planned cut the DISCOM called off after households were told about
+    it: tell them it is off. The cancellation is not an event (the gateway
+    only stands its reserve down), so it is read from `shedding_notice` and
+    matched to this run's notice events by start and end. Returns messages
+    created."""
+    with conn.cursor() as cur:
+        cur.execute("""SELECT DISTINCT s.id, s.start_ts, s.end_ts, s.cancelled_at FROM shedding_notice s
+                       JOIN event e ON e.run_id = %s AND e.kind = 'load_shedding_notice'
+                        AND (e.payload->>'scheduled_start')::timestamptz = s.start_ts
+                        AND (e.payload->>'scheduled_end')::timestamptz = s.end_ts
+                       WHERE s.cancelled_at IS NOT NULL ORDER BY s.id""", (run_id,))
+        rows = cur.fetchall()
+    created = 0
+    for notice_id, start, end, cancelled_at in rows:
+        created += len(notify(conn, run_id, "all", "load_shedding_cancelled", {"start": start, "end": end},
+                              at=cancelled_at, dedupe_key=f"notice-cancel-{notice_id}"))
     return created
 
 

@@ -234,6 +234,8 @@ const en = {
   // API additions: forecast strip, scheduled cut, battery, why this amount, connection
   scheduledCutTitle: 'Scheduled power cut',
   scheduledCutBody: 'DISCOM notice. Charge phones and fill water before it starts.',
+  cutCancelledTitle: 'Power cut cancelled',
+  cutCancelledBody: 'The DISCOM has called off this scheduled cut.',
   confidence_high: 'High confidence',
   confidence_medium: 'Medium confidence',
   confidence_low: 'Low confidence',
@@ -624,6 +626,8 @@ const kn: Record<StringKey, string> = {
 
   scheduledCutTitle: 'ನಿಗದಿತ ವಿದ್ಯುತ್ ಕಡಿತ',
   scheduledCutBody: 'ಡಿಸ್ಕಾಮ್ ಸೂಚನೆ. ಆರಂಭವಾಗುವ ಮೊದಲು ಫೋನ್ ಚಾರ್ಜ್ ಮಾಡಿ ಮತ್ತು ನೀರು ತುಂಬಿಸಿ.',
+  cutCancelledTitle: 'ವಿದ್ಯುತ್ ಕಡಿತ ರದ್ದು',
+  cutCancelledBody: 'ಡಿಸ್ಕಾಮ್ ಈ ನಿಗದಿತ ಕಡಿತವನ್ನು ರದ್ದುಗೊಳಿಸಿದೆ.',
   confidence_high: 'ಹೆಚ್ಚಿನ ಖಚಿತತೆ',
   confidence_medium: 'ಮಧ್ಯಮ ಖಚಿತತೆ',
   confidence_low: 'ಕಡಿಮೆ ಖಚಿತತೆ',

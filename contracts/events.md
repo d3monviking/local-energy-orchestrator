@@ -67,6 +67,7 @@ What it does:
 | kind | fields | typical audience |
 |---|---|---|
 | `load_shedding_notice` | `start, end` | `all` |
+| `load_shedding_cancelled` | `start, end` | `all` |
 | `grid_loss` | `expected_end` (optional), `planned` (bool) | affected phase(s) or `all` |
 | `backup_start` | `limit_a, limit_kw` (per premise, via `per_household`) | `backup_premises` |
 | `restore` | — | the premises in that restore batch |
@@ -90,6 +91,7 @@ POSTGRES_PORT=5433 python -m cloud.alerts --all --follow   # keep polling
 | event kind | who | sent at (simulated) |
 |---|---|---|
 | `load_shedding_notice` | everyone | the event (the notice) |
+| `load_shedding_cancelled` (not an event: `shedding_notice.cancelled_at`, matched to the run's notice by start and end) | everyone | `cancelled_at`; dedupe key `notice-cancel-<notice id>` |
 | `grid_loss` | event scope, **minus** backup premises in a `backup_start` at the same moment | the event |
 | `backup_start` | each premise in `payload.premises`; limit = `allocated_kw` (0 → "backup not available for you now") | the event |
 | `restore` | `payload.household_ids` | the event |

@@ -145,3 +145,29 @@ def test_battery_rebate_detail_names_the_pool(api, db):
     d = get(api, f"/{hh}/earnings/{entry_id}")
     # the fixture's dispatch discharges 12 kW for one 15-minute step
     assert d["basis"] == "battery_rebate" and d["battery_discharge_kwh"] == 3.0 and d["rank"] == 3
+
+
+def test_cancelled_cut_is_shown_and_announced(api, db):
+    """The DISCOM calls the cut off (shedding_notice.cancelled_at): Home keeps the card
+    with cancelled_at from then on, and every home gets one 'cut cancelled' alert."""
+    from cloud.alerts import cancellation_alerts
+    cancel = "2026-04-27T10:00:00+00:00"
+    with db.cursor() as cur:
+        cur.execute("""INSERT INTO shedding_notice (dt_id, notice_ts, start_ts, end_ts, reason, source, cancelled_at)
+                       VALUES ('DT-TEST', %s, %s, %s, 'test', 'discom_api', %s) RETURNING id""", (NOTICE, CUT, BACK, cancel))
+        notice_id = cur.fetchone()[0]
+    db.commit()
+    try:
+        assert get(api, f"/{H}/home", "2026-04-27T09:30:00Z")["scheduled_cut"]["cancelled_at"] is None
+        cut = get(api, f"/{H}/home", "2026-04-27T10:30:00Z")["scheduled_cut"]
+        assert cut["cancelled_at"].startswith("2026-04-27T10:00") and cut["start"].startswith("2026-04-27T14:10")
+        assert cancellation_alerts(db, RUN) > 0
+        db.commit()
+        assert cancellation_alerts(db, RUN) == 0                                               # sent once
+        kinds = [a["kind"] for a in get(api, f"/{H}/alerts", "2026-04-27T10:30:00Z")]
+        assert "load_shedding_cancelled" in kinds
+        assert "load_shedding_cancelled" not in [a["kind"] for a in get(api, f"/{H}/alerts", "2026-04-27T09:59:00Z")]
+    finally:
+        with db.cursor() as cur:
+            cur.execute("DELETE FROM shedding_notice WHERE id = %s", (notice_id,))
+        db.commit()
