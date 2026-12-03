@@ -150,6 +150,13 @@ kerc:
   # (part) -> Rs 5.56/kWh. The approved stack has no exchange purchases, so last year's
   # actual figure is likely higher if BESCOM bought on IEX in the evening.
   avoided_cost_rs_per_kwh: 5.56
+  # Which valuation the headline TRC uses. iex (owner's decision 2026-12-03): each hour at that
+  # day's IEX price, defended as BESCOM's opportunity cost - it trades both ways on the
+  # exchange (FY22 actuals, KERC Tariff Order 2023 ch. 4, p. 36: IEX sale 2,935.68 MU at
+  # Rs 4.10, IEX purchase 125.56 MU at Rs 3.94), so a kWh freed in the evening either avoids
+  # a purchase or is sold at the evening price. stack: the strict reg. 9(a) default above.
+  # Both are reported (trc_bc_ratio and trc_bc_ratio_alt).
+  trc_valuation: iex
   # The test values evening (peak-hour) kWh cut at avoided_cost; kWh moved into other hours
   # at that day's IEX prices. The regulation is written for energy savings and does not say
   # how to value shifted energy; this reading is ours.
