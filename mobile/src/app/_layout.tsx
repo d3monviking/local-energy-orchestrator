@@ -8,6 +8,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
+import { ReplayFollower } from '@/replay-clock';
 import { AppProvider, useApp } from '@/state';
 import { colors, fonts } from '@/theme';
 
@@ -58,6 +59,7 @@ export default function RootLayout() {
 
   return (
     <AppProvider>
+      <ReplayFollower />
       <StatusBar style="dark" />
       <RootStack />
     </AppProvider>

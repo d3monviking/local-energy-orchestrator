@@ -28,13 +28,18 @@ export default function EarningScreen() {
   const fee = d.type === 'backup_fee';
   const kwh = (d.matched_kwh ?? d.deficit_kwh)?.toFixed(2) ?? '–';
   const pct = Math.round(d.scaling_factor * 100);
-  let why = fill(td(`why_${d.basis}`, ''), { kwh, level: d.offer?.level_rs ?? '–', rank: d.rank ?? '–', of: d.ranked_of ?? '–' });
+  let why = fill(td(`why_${d.basis}`, ''), {
+    kwh, level: d.offer?.level_rs ?? '–', rank: d.rank ?? '–', of: d.ranked_of ?? '–',
+    pool: d.battery_discharge_kwh != null ? Math.round(d.battery_discharge_kwh) : '–',
+  });
   if ((d.type === 'absorption_payment' || d.type === 'discharge_rebate') && d.scaling_factor < 1) {
     why += ` ${fill(t('whyScaled'), { pct })}`;
   }
 
   const rows: [string, string, boolean?][] = [[t('date'), formatDay(d.date, lang)]];
   if (d.matched_kwh !== null || d.deficit_kwh !== null) rows.push([t('energy'), `${kwh} kWh`]);
+  if (d.type === 'absorption_payment') rows.push([t('paidSlots'), fill(t('paidSlotsValue'), { n: d.slots })]);
+  if (d.battery_discharge_kwh != null) rows.push([t('batteryGaveBack'), `${d.battery_discharge_kwh} kWh`]);
   if (d.rank !== null) rows.push([t('rankLabel'), `${d.rank} / ${d.ranked_of ?? '–'}`]);
   if (d.type === 'absorption_payment' || d.type === 'discharge_rebate') {
     rows.push([t('scaling'), `${pct}%`], [t('budget'), rupees(d.period_budget_paise)]);

@@ -118,6 +118,8 @@ export type Earnings = {
   by_programme: Record<'sms_offer' | 'pump_shift' | 'ac_event', number>;
   entries: {
     id: number;
+    /** Solar payments are per 15-min slot in the ledger, shown as one line per day: how many slots. */
+    slots: number;
     date: string;
     type: string;
     programme: string | null;
@@ -145,6 +147,9 @@ export type EarningDetail = {
   event_id: string | null;
   offer: { event_id: string; level_rs: number; window_start: string; window_end: string; verified_kwh: number | null } | null;
   running_balance_paise: number;
+  slots: number;
+  /** Battery rebates: what the community battery discharged that day (the pool shared out). */
+  battery_discharge_kwh: number | null;
 };
 
 export type Community = {
@@ -196,5 +201,16 @@ export type Enrolment = {
   channel: string;
   status: 'requested' | 'installed' | 'cancelled';
   requested_at: string;
+  updated_at: string;
+};
+
+/** The shared replay clock (contracts/api_discom.md, C-2): GET /api/replay/state. */
+export type SharedReplay = {
+  run_id: string | null;
+  sim_time: string | null;
+  speed: number;
+  playing: boolean;
+  sim_start: string | null;
+  sim_end: string | null;
   updated_at: string;
 };

@@ -1,0 +1,30 @@
+"""Settlement budgets Stream 1/2 from a year's pool, not one day's revenue
+(cloud/settlement/run_settlement.py). No database needed."""
+
+import json
+
+from cloud.settlement import run_settlement as rs
+
+
+def _write(tmp_path, budget_rs, dr_rs):
+    p = tmp_path / "econ_year.json"
+    p.write_text(json.dumps({"recommended": "leo_x", "results": [
+        {"config": "dr_only", "operator": {"budget": 1.0}, "households": {"dr_incentives_rs": 0.0}},
+        {"config": "leo_x", "operator": {"budget": budget_rs}, "households": {"dr_incentives_rs": dr_rs}},
+    ]}))
+    return p
+
+
+def test_pool_is_what_dr_leaves_of_the_recommended_design(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "ECON_YEAR_PATH", _write(tmp_path, 95786.10, 53552.68))
+    assert rs.annual_stream_pool_paise() == 4223342
+
+
+def test_pool_never_negative(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "ECON_YEAR_PATH", _write(tmp_path, 100.0, 500.0))
+    assert rs.annual_stream_pool_paise() == 0
+
+
+def test_no_sweep_output_means_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "ECON_YEAR_PATH", tmp_path / "missing.json")
+    assert rs.annual_stream_pool_paise() is None

@@ -166,7 +166,7 @@ const en = {
   prog_pump_shift: 'Pump shifting',
   prog_ac_event: 'AC event',
   type_dr_incentive: 'Power-saving payment',
-  type_absorption_payment: 'Solar surplus absorbed',
+  type_absorption_payment: "Solar stored by the battery",
   type_discharge_rebate: 'Battery rebate',
 
   // Alerts
@@ -248,7 +248,7 @@ const en = {
   battery_discharging: 'supplying the street',
   battery_idle: 'standing by',
   noBattery: 'No LEO battery on this day',
-  poolScaled: "Solar and battery payments on {date} were scaled to {pct}%: the period's budget goes first to contracted power-saving payments. You absorbed {kwh} kWh of surplus. Payments are never negative.",
+  poolScaled: "Solar and battery payments on {date} were scaled to {pct}%. They share what is left of the budget after contracted power-saving payments, a little each day. Payments are never negative.",
   entryTitle: 'Statement entry',
   whyAmount: 'Why this amount',
   details: 'Details',
@@ -264,8 +264,8 @@ const en = {
   why_verified_reduction: 'You cut {kwh} kWh against your normal use on similar days, during the offer window. The offer was ₹{level}.',
   why_ac_event: 'Your AC took part in the automatic power-saving event, so you get the fixed ₹75 for it.',
   why_pump_fee: 'Your pump ran at midday instead of the evening. The ₹100 monthly fee is paid as a daily share.',
-  why_solar_absorbed: 'You used {kwh} kWh while the neighbourhood had surplus solar, which would otherwise be wasted.',
-  why_battery_rebate: 'You used {kwh} kWh from the community battery in the evening. Your rank among homes that day was {rank} of {of}.',
+  why_solar_absorbed: "At midday your rooftop solar exported {kwh} kWh that the community battery stored for the evening, instead of it going to waste. You are paid for your share.",
+  why_battery_rebate: "This evening the community battery supplied {pool} kWh to the street. Homes that recently stored solar in it get that energy first, on paper: you were number {rank} of {of} homes, so {kwh} kWh of the power you bought counts as coming from the battery, and its value is paid back to you. Your electricity bill doesn't change.",
   why_backup_fee: 'For {kwh} kWh from the community battery while the grid was down.',
   whyScaled: "Scaled to {pct}% to fit the period's budget.",
   connection: 'Connection',
@@ -373,6 +373,29 @@ const en = {
   slide2Body: "Accept an offer, shift your pump to midday or let LEO adjust your AC, and get paid the next morning.",
   slide3Title: "Essentials stay on in a power cut",
   slide3Body: "The community battery keeps clinics, water pumps and schools running when the grid goes.",
+
+  // Shared replay clock (C-2)
+  followShared: "Follow the shared replay",
+  followSharedDesc: "Move through the day together with the operator console and DISCOM view.",
+  sharedClock: "Shared replay",
+  sharedPlaying: "Live replay",
+  sharedPaused: "Replay paused",
+  sharedWaiting: "Waiting for a day to be loaded",
+  sharedUnreachable: "Can't reach the shared replay",
+  play: "Play",
+  pause: "Pause",
+  speed: "Speed",
+  sharedControlsHint: "These move the replay for everyone watching. Choosing a day or a time below does too.",
+
+  paidSlots: "Paid time slots",
+  paidSlotsValue: "{n} × 15 min",
+
+  sharedDayHint: "These move the replay for everyone watching. To change the day, use the operator page or turn off Follow.",
+
+  faqPoolQ: "How do the solar and battery payments work?",
+  faqPoolA: "If you have rooftop solar, the community battery stores what you export at midday, and you are paid for your share (solar stored by the battery). In the evening the battery supplies the street. Homes that stored solar get that energy back first, on paper, as a battery rebate on the power they bought. Both are settled the next morning from the budget and never change your electricity bill.",
+
+  batteryGaveBack: "Battery supplied that evening",
 
   // States
   offline: 'Offline: showing saved data',
@@ -539,7 +562,7 @@ const kn: Record<StringKey, string> = {
   prog_pump_shift: 'ಪಂಪ್ ಸಮಯ ಬದಲಾವಣೆ',
   prog_ac_event: 'AC ಕಾರ್ಯಕ್ರಮ',
   type_dr_incentive: 'ವಿದ್ಯುತ್ ಉಳಿತಾಯ ಪಾವತಿ',
-  type_absorption_payment: 'ಹೆಚ್ಚುವರಿ ಸೌರ ವಿದ್ಯುತ್ ಬಳಕೆ',
+  type_absorption_payment: "ಬ್ಯಾಟರಿಯಲ್ಲಿ ಸಂಗ್ರಹಿಸಿದ ಸೌರ ವಿದ್ಯುತ್",
   type_discharge_rebate: 'ಬ್ಯಾಟರಿ ರಿಯಾಯಿತಿ',
 
   alertsTitle: 'ಸೂಚನೆಗಳು',
@@ -615,7 +638,7 @@ const kn: Record<StringKey, string> = {
   battery_discharging: 'ಬೀದಿಗೆ ವಿದ್ಯುತ್ ನೀಡುತ್ತಿದೆ',
   battery_idle: 'ಸಿದ್ಧವಾಗಿದೆ',
   noBattery: 'ಈ ದಿನ LEO ಬ್ಯಾಟರಿ ಇಲ್ಲ',
-  poolScaled: '{date} ರ ಸೌರ ಮತ್ತು ಬ್ಯಾಟರಿ ಪಾವತಿಗಳನ್ನು {pct}% ಗೆ ಹೊಂದಿಸಲಾಗಿದೆ: ಅವಧಿಯ ಬಜೆಟ್ ಮೊದಲು ಒಪ್ಪಂದದ ವಿದ್ಯುತ್ ಉಳಿತಾಯ ಪಾವತಿಗಳಿಗೆ ಹೋಗುತ್ತದೆ. ನೀವು {kwh} kWh ಹೆಚ್ಚುವರಿ ವಿದ್ಯುತ್ ಬಳಸಿದ್ದೀರಿ. ಪಾವತಿಗಳು ಎಂದಿಗೂ ಋಣಾತ್ಮಕವಲ್ಲ.',
+  poolScaled: "{date} ರ ಸೌರ ಮತ್ತು ಬ್ಯಾಟರಿ ಪಾವತಿಗಳನ್ನು {pct}% ಗೆ ಹೊಂದಿಸಲಾಗಿದೆ. ಒಪ್ಪಂದದ ವಿದ್ಯುತ್ ಉಳಿತಾಯ ಪಾವತಿಗಳ ನಂತರ ಉಳಿದ ಬಜೆಟ್ ಅನ್ನು ಇವು ಹಂಚಿಕೊಳ್ಳುತ್ತವೆ, ಪ್ರತಿದಿನ ಸ್ವಲ್ಪ. ಪಾವತಿಗಳು ಎಂದಿಗೂ ಋಣಾತ್ಮಕವಲ್ಲ.",
   entryTitle: 'ವಿವರದ ನಮೂದು',
   whyAmount: 'ಈ ಮೊತ್ತ ಏಕೆ',
   details: 'ವಿವರಗಳು',
@@ -631,8 +654,8 @@ const kn: Record<StringKey, string> = {
   why_verified_reduction: 'ಕೊಡುಗೆಯ ಸಮಯದಲ್ಲಿ ಇದೇ ರೀತಿಯ ದಿನಗಳ ಸಾಮಾನ್ಯ ಬಳಕೆಗಿಂತ {kwh} kWh ಕಡಿಮೆ ಬಳಸಿದ್ದೀರಿ. ಕೊಡುಗೆ ₹{level} ಆಗಿತ್ತು.',
   why_ac_event: 'ನಿಮ್ಮ AC ಸ್ವಯಂಚಾಲಿತ ವಿದ್ಯುತ್ ಉಳಿತಾಯ ಕಾರ್ಯಕ್ರಮದಲ್ಲಿ ಭಾಗವಹಿಸಿತು, ಅದಕ್ಕೆ ನಿಗದಿತ ₹75.',
   why_pump_fee: 'ನಿಮ್ಮ ಪಂಪ್ ಸಂಜೆಯ ಬದಲು ಮಧ್ಯಾಹ್ನ ನಡೆಯಿತು. ತಿಂಗಳ ₹100 ಶುಲ್ಕವನ್ನು ದೈನಂದಿನ ಭಾಗವಾಗಿ ಪಾವತಿಸಲಾಗುತ್ತದೆ.',
-  why_solar_absorbed: 'ನೆರೆಹೊರೆಯಲ್ಲಿ ಹೆಚ್ಚುವರಿ ಸೌರ ವಿದ್ಯುತ್ ಇದ್ದಾಗ ನೀವು {kwh} kWh ಬಳಸಿದ್ದೀರಿ, ಇಲ್ಲದಿದ್ದರೆ ಅದು ವ್ಯರ್ಥವಾಗುತ್ತಿತ್ತು.',
-  why_battery_rebate: 'ಸಂಜೆ ಸಮುದಾಯ ಬ್ಯಾಟರಿಯಿಂದ {kwh} kWh ಬಳಸಿದ್ದೀರಿ. ಆ ದಿನ ಮನೆಗಳಲ್ಲಿ ನಿಮ್ಮ ಸ್ಥಾನ {of} ರಲ್ಲಿ {rank}.',
+  why_solar_absorbed: "ಮಧ್ಯಾಹ್ನ ನಿಮ್ಮ ಮೇಲ್ಛಾವಣಿ ಸೌರ ಫಲಕಗಳು {kwh} kWh ಹೊರಗೆ ಕಳುಹಿಸಿದವು; ಅದು ವ್ಯರ್ಥವಾಗದಂತೆ ಸಮುದಾಯ ಬ್ಯಾಟರಿ ಸಂಜೆಗಾಗಿ ಸಂಗ್ರಹಿಸಿತು. ನಿಮ್ಮ ಪಾಲಿಗೆ ನಿಮಗೆ ಪಾವತಿಸಲಾಗುತ್ತದೆ.",
+  why_battery_rebate: "ಇಂದು ಸಂಜೆ ಸಮುದಾಯ ಬ್ಯಾಟರಿ ಬೀದಿಗೆ {pool} kWh ನೀಡಿತು. ಇತ್ತೀಚೆಗೆ ಅದರಲ್ಲಿ ಸೌರ ವಿದ್ಯುತ್ ಸಂಗ್ರಹಿಸಿದ ಮನೆಗಳಿಗೆ ಆ ವಿದ್ಯುತ್ ಮೊದಲು, ಲೆಕ್ಕದಲ್ಲಿ: {of} ಮನೆಗಳಲ್ಲಿ ನೀವು {rank} ನೇ ಸ್ಥಾನದಲ್ಲಿದ್ದೀರಿ, ಆದ್ದರಿಂದ ನೀವು ಖರೀದಿಸಿದ ವಿದ್ಯುತ್‌ನಲ್ಲಿ {kwh} kWh ಬ್ಯಾಟರಿಯಿಂದ ಬಂದಂತೆ ಪರಿಗಣಿಸಿ, ಅದರ ಮೌಲ್ಯವನ್ನು ನಿಮಗೆ ಮರಳಿಸಲಾಗುತ್ತದೆ. ನಿಮ್ಮ ವಿದ್ಯುತ್ ಬಿಲ್ ಬದಲಾಗುವುದಿಲ್ಲ.",
   why_backup_fee: 'ಗ್ರಿಡ್ ಇಲ್ಲದಾಗ ಸಮುದಾಯ ಬ್ಯಾಟರಿಯಿಂದ {kwh} kWh ಗಾಗಿ.',
   whyScaled: 'ಅವಧಿಯ ಬಜೆಟ್\u200cಗೆ ಹೊಂದಿಸಲು {pct}% ಗೆ ಇಳಿಸಲಾಗಿದೆ.',
   connection: 'ಸಂಪರ್ಕ',
@@ -739,6 +762,28 @@ const kn: Record<StringKey, string> = {
   slide2Body: "ಕೊಡುಗೆ ಸ್ವೀಕರಿಸಿ, ಪಂಪ್ ಅನ್ನು ಮಧ್ಯಾಹ್ನಕ್ಕೆ ಬದಲಿಸಿ ಅಥವಾ LEO ನಿಮ್ಮ AC ಹೊಂದಿಸಲಿ, ಮರುದಿನ ಬೆಳಿಗ್ಗೆ ಹಣ ಪಡೆಯಿರಿ.",
   slide3Title: "ಕಡಿತದಲ್ಲೂ ಅಗತ್ಯ ಸೇವೆಗಳು ನಡೆಯುತ್ತವೆ",
   slide3Body: "ಗ್ರಿಡ್ ಹೋದಾಗ ಸಮುದಾಯ ಬ್ಯಾಟರಿ ಕ್ಲಿನಿಕ್, ನೀರಿನ ಪಂಪ್ ಮತ್ತು ಶಾಲೆಗಳನ್ನು ನಡೆಸುತ್ತದೆ.",
+
+  followShared: "ಹಂಚಿದ ಮರುಪ್ರದರ್ಶನವನ್ನು ಅನುಸರಿಸಿ",
+  followSharedDesc: "ಆಪರೇಟರ್ ಕನ್ಸೋಲ್ ಮತ್ತು ಡಿಸ್ಕಾಮ್ ನೋಟದೊಂದಿಗೆ ದಿನವನ್ನು ಒಟ್ಟಿಗೆ ನೋಡಿ.",
+  sharedClock: "ಹಂಚಿದ ಮರುಪ್ರದರ್ಶನ",
+  sharedPlaying: "ನೇರ ಮರುಪ್ರದರ್ಶನ",
+  sharedPaused: "ಮರುಪ್ರದರ್ಶನ ನಿಲ್ಲಿಸಲಾಗಿದೆ",
+  sharedWaiting: "ದಿನ ಆಯ್ಕೆಯಾಗುವವರೆಗೆ ಕಾಯಲಾಗುತ್ತಿದೆ",
+  sharedUnreachable: "ಹಂಚಿದ ಮರುಪ್ರದರ್ಶನ ತಲುಪಲಾಗುತ್ತಿಲ್ಲ",
+  play: "ಆರಂಭಿಸಿ",
+  pause: "ನಿಲ್ಲಿಸಿ",
+  speed: "ವೇಗ",
+  sharedControlsHint: "ಇವು ನೋಡುತ್ತಿರುವ ಎಲ್ಲರಿಗೂ ಮರುಪ್ರದರ್ಶನವನ್ನು ಬದಲಿಸುತ್ತವೆ. ಕೆಳಗೆ ದಿನ ಅಥವಾ ಸಮಯ ಆರಿಸಿದರೂ ಹಾಗೆಯೇ.",
+
+  paidSlots: "ಪಾವತಿಸಿದ ಸಮಯದ ಭಾಗಗಳು",
+  paidSlotsValue: "{n} × 15 ನಿಮಿಷ",
+
+  sharedDayHint: "ಇವು ನೋಡುತ್ತಿರುವ ಎಲ್ಲರಿಗೂ ಮರುಪ್ರದರ್ಶನವನ್ನು ಬದಲಿಸುತ್ತವೆ. ದಿನ ಬದಲಿಸಲು ಆಪರೇಟರ್ ಪುಟ ಬಳಸಿ ಅಥವಾ ಅನುಸರಣೆ ಆಫ್ ಮಾಡಿ.",
+
+  faqPoolQ: "ಸೌರ ಮತ್ತು ಬ್ಯಾಟರಿ ಪಾವತಿಗಳು ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತವೆ?",
+  faqPoolA: "ನಿಮ್ಮ ಮನೆಯಲ್ಲಿ ಸೌರ ಫಲಕಗಳಿದ್ದರೆ, ಮಧ್ಯಾಹ್ನ ನೀವು ಹೊರಗೆ ಕಳುಹಿಸುವ ವಿದ್ಯುತ್ ಅನ್ನು ಸಮುದಾಯ ಬ್ಯಾಟರಿ ಸಂಗ್ರಹಿಸುತ್ತದೆ, ನಿಮ್ಮ ಪಾಲಿಗೆ ಪಾವತಿ ಸಿಗುತ್ತದೆ. ಸಂಜೆ ಬ್ಯಾಟರಿ ಬೀದಿಗೆ ವಿದ್ಯುತ್ ನೀಡುತ್ತದೆ. ಸೌರ ವಿದ್ಯುತ್ ಸಂಗ್ರಹಿಸಿದ ಮನೆಗಳಿಗೆ ಅದು ಮೊದಲು, ಲೆಕ್ಕದಲ್ಲಿ, ಅವರು ಖರೀದಿಸಿದ ವಿದ್ಯುತ್ ಮೇಲೆ ಬ್ಯಾಟರಿ ರಿಯಾಯಿತಿಯಾಗಿ ಮರಳುತ್ತದೆ. ಎರಡನ್ನೂ ಮರುದಿನ ಬೆಳಿಗ್ಗೆ ಬಜೆಟ್‌ನಿಂದ ಇತ್ಯರ್ಥಪಡಿಸಲಾಗುತ್ತದೆ, ನಿಮ್ಮ ವಿದ್ಯುತ್ ಬಿಲ್ ಬದಲಾಗುವುದಿಲ್ಲ.",
+
+  batteryGaveBack: "ಆ ಸಂಜೆ ಬ್ಯಾಟರಿ ನೀಡಿದ್ದು",
 
   offline: 'ಆಫ್‌ಲೈನ್: ಉಳಿಸಿದ ಮಾಹಿತಿ',
   offlineNoData: 'LEO ಸರ್ವರ್ ತಲುಪಲಾಗುತ್ತಿಲ್ಲ',
