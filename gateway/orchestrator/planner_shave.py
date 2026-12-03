@@ -65,21 +65,35 @@ def shave_setpoints(load_kw: np.ndarray, energy_kwh: float, power_kw, floor_kw: 
     return np.clip(load_kw - level, 0.0, power_kw)
 
 
-def price_shave(load_kw: np.ndarray, shift_kw: np.ndarray | None, energy_kwh: float, power_kw: float) -> np.ndarray:
+def price_shave(load_kw: np.ndarray, shift_kw: np.ndarray | None, energy_kwh: float, power_kw: float,
+                limit_kw: float | None = None) -> np.ndarray:
     """Discharge per interval: water-fill on load + shift, never more than
-    the load itself (no back-feed). shift None -> shave_setpoints."""
+    the load itself (no back-feed). shift None -> shave_setpoints.
+
+    limit_kw (rating guard): load above the transformer's per-phase rating is
+    shaved first; only the energy left after that follows the price. If the
+    battery cannot cover the excess, the whole block peak-shaves."""
     if shift_kw is None:
         return shave_setpoints(load_kw, energy_kwh, power_kw)
-    cap = np.clip(load_kw, 0.0, power_kw)
-    return shave_setpoints(load_kw + shift_kw, energy_kwh, cap)
+    must = np.zeros_like(load_kw)
+    if limit_kw is not None:
+        must = np.clip(load_kw - limit_kw, 0.0, power_kw)
+        if must.sum() * INTERVAL_H >= energy_kwh:
+            return shave_setpoints(load_kw, energy_kwh, power_kw)
+    rest = load_kw - must
+    cap = np.clip(np.minimum(rest, power_kw - must), 0.0, None)
+    return must + shave_setpoints(rest + shift_kw, energy_kwh - must.sum() * INTERVAL_H, cap)
 
 
-def price_fill(load_kw: np.ndarray, shift_kw: np.ndarray | None, energy_kwh: float, power_kw: float) -> np.ndarray:
-    """Charge per interval: fill from the bottom of load + shift."""
-    return fill_setpoints(load_kw if shift_kw is None else load_kw + shift_kw, energy_kwh, power_kw)
+def price_fill(load_kw: np.ndarray, shift_kw: np.ndarray | None, energy_kwh: float, power_kw: float,
+               limit_kw: float | None = None) -> np.ndarray:
+    """Charge per interval: fill from the bottom of load + shift. With
+    limit_kw, charging never lifts the phase above the transformer rating."""
+    cap = power_kw if limit_kw is None else np.clip(limit_kw - load_kw, 0.0, power_kw)
+    return fill_setpoints(load_kw if shift_kw is None else load_kw + shift_kw, energy_kwh, cap)
 
 
-def fill_setpoints(load_kw: np.ndarray, energy_kwh: float, power_kw: float) -> np.ndarray:
+def fill_setpoints(load_kw: np.ndarray, energy_kwh: float, power_kw) -> np.ndarray:
     """Charge kW (positive magnitude) per interval that fills `load_kw` from
     the bottom using `energy_kwh` (drawn, AC side)."""
     level = _fill_level(load_kw, energy_kwh, power_kw, above=False)
@@ -100,6 +114,7 @@ def plan_day(
     soc_max: float,
     efficiency: float,
     price_shift_kw: np.ndarray | None = None,
+    limit_kw: float | None = None,
 ) -> np.ndarray:
     """Day-ahead plan for one phase: 96 setpoints, + discharge / - charge,
     the sign convention used everywhere in LEO. Assumes the block is
@@ -109,9 +124,9 @@ def plan_day(
     dis = in_window(local_hour, DISCHARGE_WINDOW_IST)
     charge_kwh = max(0.0, (soc_max - soc0) * capacity_kwh / efficiency)
     sh = (lambda m: None) if price_shift_kw is None else (lambda m: price_shift_kw[m])
-    setpoints[ch] = -price_fill(forecast_kw[ch], sh(ch), charge_kwh, power_kw)
+    setpoints[ch] = -price_fill(forecast_kw[ch], sh(ch), charge_kwh, power_kw, limit_kw)
     deliverable_kwh = (soc_max - soc_min) * capacity_kwh * efficiency
-    setpoints[dis] = price_shave(forecast_kw[dis], sh(dis), deliverable_kwh, power_kw)
+    setpoints[dis] = price_shave(forecast_kw[dis], sh(dis), deliverable_kwh, power_kw, limit_kw)
     return setpoints
 
 
@@ -128,6 +143,7 @@ def live_setpoint(
     soc_max: float,
     efficiency: float,
     price_shift_kw: np.ndarray | None = None,
+    limit_kw: float | None = None,
 ) -> tuple[float, str | None]:
     """Receding-horizon re-solve at interval i. The current interval uses
     the measured load; the rest of the window uses the forecast shifted by
@@ -138,13 +154,13 @@ def live_setpoint(
         curve = forecast_kw[rest] + forecast_bias_kw
         curve[0] = measured_kw
         energy = max(0.0, (soc - soc_min) * capacity_kwh * efficiency)
-        sp = float(price_shave(curve, None if price_shift_kw is None else price_shift_kw[rest], energy, power_kw)[0])
+        sp = float(price_shave(curve, None if price_shift_kw is None else price_shift_kw[rest], energy, power_kw, limit_kw)[0])
         return min(sp, max(0.0, measured_kw)), "peak_shave" if sp > 0 else None
     if in_window(h, CHARGE_WINDOW_IST):
         rest = np.where(in_window(local_hour[i:], CHARGE_WINDOW_IST))[0] + i
         curve = forecast_kw[rest] + forecast_bias_kw
         curve[0] = measured_kw
         energy = max(0.0, (soc_max - soc) * capacity_kwh / efficiency)
-        sp = float(price_fill(curve, None if price_shift_kw is None else price_shift_kw[rest], energy, power_kw)[0])
+        sp = float(price_fill(curve, None if price_shift_kw is None else price_shift_kw[rest], energy, power_kw, limit_kw)[0])
         return -sp, ("absorb_surplus" if measured_kw < 0 else "valley_fill") if sp > 0 else None
     return 0.0, None

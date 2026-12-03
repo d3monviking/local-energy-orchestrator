@@ -62,3 +62,36 @@ The battery soaks up midday solar (42–49 MWh/yr at 10–25%) and sells it in t
 raises the battery price that still clears +5 L. Solar also cuts the no-LEO failure rate on its own
 (less daytime ageing), so these worlds are no longer pinned to BESCOM's observed rates; read them as
 "what if solar adoption grows", not as calibrated cases.
+
+## Battery size and the rating guard (sweep r3_<region>_size)
+
+Deye 50 kW (₹4.76 L), 10-yr battery at ₹5,000/kWh, O&M 2% + insurance 0.5%, installation 12% counted
+(the "no install" column drops it). Operator NPV at BESCOM's maximum fee.
+
+`pxg`: price-aware with a rating guard (planner_shave `limit_kw`). Charging never lifts a phase above
+the guard and discharge first removes load above it, then follows price. `pxg85` puts the guard at 85% of the rating.
+
+| Rural | Failure %/yr | Over-rating kVAh | Worst peak kW | Low-voltage h/home | Op NPV | No install | Battery for +5 L |
+|---|---|---|---|---|---|---|---|
+| no LEO | 7.46 | 25,889 | 88 | 147 | | | |
+| 15 kWh/phase px | 3.10 | | | 95 | −4.67 L | −3.55 L | none |
+| 30 px | 2.00 | | | 74 | −2.03 L | −0.59 L | none |
+| 45 px | 1.79 | | | 58 | −0.02 L | +1.74 L | ₹2,200 |
+| 60 plain | 1.00 | 315 | 51 | 33 | −2.58 L | −0.51 L | ₹1,829 |
+| 60 px | 2.14 | 10,570 | 86 | 45 | +1.40 L | +3.47 L | ₹3,493 |
+| 60 pxg | 1.24 | 2,770 | 64 | 37 | −0.11 L | +1.97 L | ₹2,863 |
+| 60 pxg85 | 1.06 | 2,510 | 61 | 48 | −4.77 L | −2.70 L | ₹912 |
+| 90 px | 6.54 | | | 29 | +2.58 L | +5.30 L | ₹4,325 |
+| 90 pxg | 1.36 | | | 31 | −2.77 L | −0.05 L | ₹2,833 |
+
+Peri-urban and urban follow the same pattern (see the session's tables). Smaller batteries cannot
+break even at any battery price; larger unguarded ones earn more by running the transformer harder.
+The 85% guard is worse: it blocks charging at midday when the load is already high (in peri-urban
+the failure rate rose to 3.8%), so the battery starts the evening less full.
+
+The battery's energy goes either to flattening the peak (transformer, voltage, capacity payment) or to
+price arbitrage (BESCOM's energy saving); no guard setting tried gets both.
+
+Augmentation deferral (`discom.count_deferral: true`, ₹5.05 L unverified): plain 60 kWh defers
+8.6 / 6.1 / 11.8 years (rural / peri / urban), worth ₹2.56 / 2.00 / 3.36 L to BESCOM; rural plain then
+reaches −0.54 L at the max fee (+1.54 L without installation).

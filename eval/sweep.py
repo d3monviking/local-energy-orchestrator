@@ -125,6 +125,16 @@ CONFIGS = {
     "leo_60_15_px3pk": {"battery": (60.0, 15.0), "dr": True, "price_k": 3.0, "label": "LEO, 3 x 60 kWh, k=3, peak days shaved"},
     "leo_60_15_px10pk": {"battery": (60.0, 15.0), "dr": True, "price_k": 10.0, "label": "LEO, 3 x 60 kWh, k=10, peak days shaved"},
     "leo_60_15_px": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "label": "LEO, 3 x 60 kWh, price-aware"},
+    "leo_15_15_px": {"battery": (15.0, 15.0), "dr": True, "price_k": PRICE_K, "label": "LEO, 3 x 15 kWh, 15 kW, price-aware"},
+    "leo_30_15_px": {"battery": (30.0, 15.0), "dr": True, "price_k": PRICE_K, "label": "LEO, 3 x 30 kWh, 15 kW, price-aware"},
+    "leo_45_15_px": {"battery": (45.0, 15.0), "dr": True, "price_k": PRICE_K, "label": "LEO, 3 x 45 kWh, 15 kW, price-aware"},
+    "leo_90_15_px": {"battery": (90.0, 15.0), "dr": True, "price_k": PRICE_K, "label": "LEO, 3 x 90 kWh, 15 kW, price-aware"},
+    "leo_60_10_px": {"battery": (60.0, 10.0), "dr": True, "price_k": PRICE_K, "label": "LEO, 3 x 60 kWh, 10 kW, price-aware"},
+    "leo_45_15_pxg": {"battery": (45.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 45 kWh, price-aware, rating guard"},
+    "leo_60_15_pxg": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 60 kWh, price-aware, rating guard"},
+    "leo_90_15_pxg": {"battery": (90.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 90 kWh, price-aware, rating guard"},
+    "leo_60_15_pxg85": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": 0.85, "label": "LEO, 3 x 60 kWh, price-aware, guard at 85% of rating"},
+    "leo_90_15_pxg85": {"battery": (90.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": 0.85, "label": "LEO, 3 x 90 kWh, price-aware, guard at 85% of rating"},
     "leo_30_15_smart_px": {"battery": (30.0, 15.0), "dr": True, "smart": True, "price_k": PRICE_K,
                            "label": "LEO, 3 x 30 kWh + automated DR, price-aware"},
     "leo_60_15_smart_px": {"battery": (60.0, 15.0), "dr": True, "smart": True, "price_k": PRICE_K,
@@ -434,8 +444,13 @@ def run_task(task: tuple[str, int]) -> list[dict]:
         # Day-ahead IEX prices (published the afternoon before), most recent year for this date,
         # as the economics prices it (economics.yaml discom.price_year: latest).
         px_shift = None
+        # rating_guard True = hold at the rating; a number = hold at that fraction of it (a margin, since
+        # loading is in kVA and the planner works in kW).
+        rg = cfg.get("rating_guard")
+        guard_kw = None if not rg else rating_kw_phase * (1.0 if rg is True else float(rg))
         fc_eve_peak = max(sum(W["forecasts"][d][p]["p50"][i] for p in PHASES) for i in range(43, 72))
-        if cfg.get("price_k") and fc_eve_peak < W["peak_day_kw"]:
+        # Rating guard: the planner itself protects the transformer, so prices apply every day.
+        if cfg.get("price_k") and (cfg.get("rating_guard") or fc_eve_peak < W["peak_day_kw"]):
             hp = W["prices"].get(str(d))
             if hp is None:
                 raise ValueError(f"no IEX prices for {d}")
@@ -464,7 +479,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                 reserve_soc[p] = pre_outage_reserve_soc(block_spec[p], float(backup_cap[p].sum()), cut_h)
 
         # ---- Day-ahead: battery plan, then DR on the residual it can't cover.
-        plan = {p: plan_day(fc[p]["p50"], local_h, cap, power, soc[p], SOC_MIN, SOC_MAX, EFF, px_shift)
+        plan = {p: plan_day(fc[p]["p50"], local_h, cap, power, soc[p], SOC_MIN, SOC_MAX, EFF, px_shift, guard_kw)
                 if battery else np.zeros(96) for p in PHASES}
         dr_red = np.zeros_like(base)
         m_dr = {"events": 0, "offers": 0, "accepted": 0, "holdout": 0, "verified_kwh": 0.0,
@@ -647,7 +662,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                         soc=soc[p], block=block_spec[p], dvdp_pu_per_kw=dvdp[p], v_limit_pu=v_lim,
                         forecast_p50_kw=fc[p]["p50"], bias_kw=bias[p], local_hour=local_h,
                         pre_outage=pre_outage, reserve_soc=reserve_soc[p], plan_kw=plan[p], policy=SWEEP_POLICY,
-                        price_shift_kw=px_shift)
+                        price_shift_kw=px_shift, limit_kw=guard_kw)
                     sp = decision.setpoint_kw
                     # BMS (world side): clip to what the pack can deliver or absorb.
                     if sp > 0:

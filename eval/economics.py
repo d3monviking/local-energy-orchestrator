@@ -265,6 +265,14 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     # the operator rises with the contract's indexation.
     pay_keys = ("paid_to_operator_capacity", "paid_to_operator_energy", "energy_settlement_with_operator")
     discom_npv = sum(pv(v, ic if k_ in pay_keys else eb) for k_, v in discom.items())
+    # Optional (discom.count_deferral): credit the deferred augmentation instead of the
+    # failures avoided, whichever is larger - never both (they are alternative baselines).
+    # PV of pushing a capex of dt_augmentation_rs out by deferral_years.
+    deferral_pv = d["dt_augmentation_rs"] * (1 - (1 + r_) ** -deferral_years) if deferral_years else 0.0
+    dt_swap = 0.0
+    if d.get("count_deferral") and deferral_pv > pv(discom["dt_failures_avoided"], eb):
+        dt_swap = deferral_pv - pv(discom["dt_failures_avoided"], eb)
+        discom_npv += dt_swap
     # Highest energy fee at which the DISCOM's NPV is still >= 0 (the DISCOM's
     # NPV falls linearly in the fee).
     discom_max_rate = e_rate + discom_npv / (flex_kwh * pv(1.0, ic)) if flex_kwh > 0 else None
@@ -278,8 +286,8 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
         pk = slice(*A["tariffs"]["peak_hours_ist"])
         eve_cut = float(base["import_h"][pk].sum() - phys["import_h"][pk].sum())
         trc_purchase = gross_up * (eve_cut * ac + base["import_cost_oth"] - phys["import_cost_oth"])
-    trc_iex = pv(discom["power_purchase_saved"] + discom["dt_failures_avoided"], eb)
-    trc_stack = pv(trc_purchase + discom["dt_failures_avoided"], eb)
+    trc_iex = pv(discom["power_purchase_saved"] + discom["dt_failures_avoided"], eb) + dt_swap
+    trc_stack = pv(trc_purchase + discom["dt_failures_avoided"], eb) + dt_swap
     trc_val = kc.get("trc_valuation", "stack")
     trc_benefits, trc_alt = (trc_iex, trc_stack) if trc_val == "iex" else (trc_stack, trc_iex)
     trc_costs = -asset_pv + pv(opex_total, eo)
@@ -300,7 +308,7 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
         "dt_life_years_base": d["dt_normal_life_hours"] / base["aging_hours"] / 1.0 if base["aging_hours"] else None,
         "dt_life_years": d["dt_normal_life_hours"] / phys["aging_hours"] if phys["aging_hours"] else None,
         "dt_failure_customer_hours_avoided": dt_outage_h_avoided * hh_n,
-        "dt_augmentation_deferral_years": deferral_years,
+        "dt_augmentation_deferral_years": deferral_years, "dt_deferral_pv_rs": deferral_pv, "dt_deferral_counted_rs": dt_swap,
         "dt_failure_rate_pct_base": 100 * failures_base, "dt_failure_rate_pct": 100 * failures,
         "dt_failure_outage_value_rs": dt_outage_h_avoided * avg_load_kw * d["value_of_lost_load_rs_per_kwh"],
         "undervoltage_customer_hours_base": base["cust_min_under"] / 60.0,

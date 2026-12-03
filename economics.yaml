@@ -105,6 +105,7 @@ discom:
   # must augment it. If LEO holds the average evening peak inside the
   # rating, augmentation is deferred until load growth uses up the margin.
   # Counted INSTEAD of failures avoided, never as well.
+  count_deferral: false               # true: credit deferred augmentation (PV) instead of failures avoided when larger; off until dt_augmentation_rs is verified
   dt_augmentation_rs: 505000          # research lower bound (a 100 kVA unit); verify for 160/250 kVA + LT works
   load_growth_pct_per_year: 3         # verify: BESCOM LT domestic load growth
   dt_failure_repair_hours: 48         # verify: KERC Standards of Performance, rural DT replacement time
