@@ -95,3 +95,30 @@ price arbitrage (BESCOM's energy saving); no guard setting tried gets both.
 Augmentation deferral (`discom.count_deferral: true`, ₹5.05 L unverified): plain 60 kWh defers
 8.6 / 6.1 / 11.8 years (rural / peri / urban), worth ₹2.56 / 2.00 / 3.36 L to BESCOM; rural plain then
 reaches −0.54 L at the max fee (+1.54 L without installation).
+
+## Ownership and the household cash share (60 kWh/phase, Deye, 10-yr battery, O&M 2% + insurance 0.5%, upgrade deferral at Rs 1.74 L)
+
+BESCOM-owned: the same batteries at the same transformers, BESCOM pays capital (incl. 12% installation), asset O&M and
+insurance; it keeps the purchase savings, DFPO penalty avoided, failures avoided, upgrade deferral and backup fees. The
+operator owns sensors and gateway (~Rs 77k) and runs everything for a flat fee. No household cash share.
+
+| Region, design | BESCOM NPV, operator at break-even (fee ~Rs 44-45k/yr) | BESCOM NPV, operator at +5 L (fee ~Rs 1.26 L/yr) |
+|---|---|---|
+| Rural plain | +3.08 L | -1.92 L (Rs 26/home/month) |
+| Rural price-aware | +7.08 L | +2.08 L |
+| Peri plain | +2.20 L | -2.80 L (Rs 25/home/month) |
+| Peri price-aware | +6.97 L | +1.97 L |
+| Urban plain | +0.64 L | -4.36 L (Rs 39/home/month) |
+| Urban price-aware | +5.96 L | +0.96 L |
+
+Most of the gain is removing the 20% household cash share, not the change of owner. Operator-owned, at BESCOM's max fee,
+upgrade deferral on, plain design, operator NPV by household share:
+
+| Plain | alpha 0.20 | 0.10 | 0 | 0, no installation |
+|---|---|---|---|---|
+| Rural | -2.02 L | +0.39 L | +2.80 L | +4.88 L |
+| Peri-urban | -2.67 L | -0.35 L | +1.98 L | +4.05 L |
+| Urban | -3.80 L | -1.61 L | +0.59 L | +2.66 L |
+
+The DFPO penalty avoided (Rs 70-86k/yr) is a large part of BESCOM's benefit; it is real only if BESCOM would otherwise miss
+its KERC DF obligation.
