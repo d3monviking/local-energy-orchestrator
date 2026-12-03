@@ -256,7 +256,7 @@ def pretrain_bandit(hh: pd.DataFrame, rng: np.random.Generator) -> tuple[LinUCB,
     return bandit, acc
 
 
-def build_world(months: list[int] | None, scenario_path: str | None = None) -> None:
+def build_world(months: list[int] | None, scenario_path: str | None = None, skip_forecasts: bool = False) -> None:
     t0 = time.perf_counter()
     scenario = load_scenario(Path(scenario_path)) if scenario_path else load_scenario()
     feeder = build_feeder(scenario)
@@ -290,6 +290,9 @@ def build_world(months: list[int] | None, scenario_path: str | None = None) -> N
     for week in weeks:
         folds.setdefault(((week[0].month - 10) % 12) // 3, []).append(week)
     for fold, fweeks in sorted(folds.items()):
+        if skip_forecasts:   # baseline-only fitting run: no LEO decisions, so no forecast is read
+            forecasts.update({d: {p: {"p50": np.zeros(96), "p90": np.zeros(96)} for p in PHASES} for w in fweeks for d in w})
+            continue
         if all(d in cached for w in fweeks for d in w):
             forecasts.update({d: cached[d] for w in fweeks for d in w})
             print(f"  forecast fold {fold}: cached", flush=True)
@@ -310,8 +313,9 @@ def build_world(months: list[int] | None, scenario_path: str | None = None) -> N
                     for p in PHASES
                 }
         print(f"  forecast fold {fold}: {len(fweeks)} week(s), {time.perf_counter()-tf:.0f}s", flush=True)
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_bytes(pickle.dumps({**cached, **forecasts}))
+    if not skip_forecasts:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(pickle.dumps({**cached, **forecasts}))
 
     from eval.iex_prices import load as load_prices, latest_same_date
     prices = latest_same_date(load_prices(PRICE_FILE), {str(d) for w in weeks for d in w}) if PRICE_FILE.exists() else {}
@@ -762,7 +766,7 @@ def main() -> None:
     ap.add_argument("--scenario", default=None, help="scenario YAML (default scenario.yaml), e.g. scenario_urban.yaml")
     args = ap.parse_args()
 
-    build_world(args.months, args.scenario)
+    build_world(args.months, args.scenario, skip_forecasts=set(args.configs) == {"baseline"})
     tasks = [(c, w) for w in range(len(W["weeks"])) for c in args.configs]
     t0 = time.perf_counter()
     rows: list[dict] = []

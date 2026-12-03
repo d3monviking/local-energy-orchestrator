@@ -29,7 +29,7 @@ households:
   # load added without a diversity check: CEA O&M guidelines p.30). A FITTED
   # ASSUMPTION: nothing published measures it. Set so the modelled baseline
   # failure rate sits near BESCOM's reported 6.5-8%.
-  unrecorded_load_frac: 0.184  # FITTED round 3: target BESCOM rural districts 7.63% (BESCOM total less Bangalore Urban and Rural, March-2026 sheet)
+  unrecorded_load_frac: 0.171  # FITTED round 3 on the sweep baseline (eval/scenarios_r3/fit_rural_*): 0.162: 4.53%, 0.170: 7.06%, 0.178: 11.02%/yr; target BESCOM rural districts 7.63%
   # Sump-to-overhead-tank pump (owner's research 2026-12-03, Bengaluru installer guides): 0.5-1 HP,
   # about 15-35 min a run (1,000 L tank at ~32 L/min), twice a day; ~0.5-0.75 kWh/day.
   # Start times ASSUMPTION (no measured timing found): morning 05:30-08:30, evening 17:00-20:30 IST, per home.

@@ -93,7 +93,8 @@ def main() -> None:
             if any(rcs):
                 sys.exit("a main sweep failed; variants not started")
         if a.phase in ("variants", "all"):
-            jobs = [(pv_job, r, s) for r in REGIONS for s in PV_SHARES] + [(ac_job, r, s) for r in REGIONS for s in AC_SHARES]
+            # AC variants first: they reuse the main sweeps' forecasts and finish in minutes; PV variants retrain.
+            jobs = [(ac_job, r, s) for r in REGIONS for s in AC_SHARES] + [(pv_job, r, s) for r in REGIONS for s in PV_SHARES]
             rcs = list(pool.map(lambda j: j[0](j[1], j[2], a.workers), jobs))
             print(json.dumps({"failed": [f"{j[0].__name__} {j[1]} {j[2]}" for j, rc in zip(jobs, rcs) if rc]}))
 
