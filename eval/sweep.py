@@ -95,6 +95,10 @@ HOLDOUT_FRAC = 0.10
 
 from eval.thermal import LOSS_RATIO, N_EXP, TO_RISE_R, aging_step
 
+PRICE_K = float(os.environ.get("SWEEP_PRICE_K", "10.0"))   # kW per Rs/kWh; chosen on year_r2_px: k=10 with peak days shaved gave the best system NPV (-3.49 L vs -6.67 L at k=0)
+PRICE_FILE = Path("eval/data/iex_dam_hourly.csv")
+PEAK_DAY_PCT = float(os.environ.get("SWEEP_PEAK_DAY_PCT", "20"))   # % of days kept for pure peak shaving
+
 CONFIGS = {
     "baseline": {"battery": None, "dr": False, "label": "No LEO"},
     "dr_only": {"battery": None, "dr": True, "label": "LEO software + DR, no storage"},
@@ -114,6 +118,17 @@ CONFIGS = {
     "smart_only": {"battery": None, "dr": True, "smart": True, "label": "LEO software + automated DR, no storage"},
     "leo_30_15_smart": {"battery": (30.0, 15.0), "dr": True, "smart": True, "label": "LEO, 3 x 30 kWh + automated DR"},
     "leo_60_15_smart": {"battery": (60.0, 15.0), "dr": True, "smart": True, "label": "LEO, 3 x 60 kWh + automated DR"},
+    # Price-aware dispatch: the plan water-fills on load + k x IEX day-ahead price (planner_shave), k in kW per Rs/kWh.
+    "leo_60_15_px1": {"battery": (60.0, 15.0), "dr": True, "price_k": 1.0, "label": "LEO, 3 x 60 kWh, price-aware k=1"},
+    "leo_60_15_px3": {"battery": (60.0, 15.0), "dr": True, "price_k": 3.0, "label": "LEO, 3 x 60 kWh, price-aware k=3"},
+    "leo_60_15_px10": {"battery": (60.0, 15.0), "dr": True, "price_k": 10.0, "label": "LEO, 3 x 60 kWh, price-aware k=10"},
+    "leo_60_15_px3pk": {"battery": (60.0, 15.0), "dr": True, "price_k": 3.0, "label": "LEO, 3 x 60 kWh, k=3, peak days shaved"},
+    "leo_60_15_px10pk": {"battery": (60.0, 15.0), "dr": True, "price_k": 10.0, "label": "LEO, 3 x 60 kWh, k=10, peak days shaved"},
+    "leo_60_15_px": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "label": "LEO, 3 x 60 kWh, price-aware"},
+    "leo_30_15_smart_px": {"battery": (30.0, 15.0), "dr": True, "smart": True, "price_k": PRICE_K,
+                           "label": "LEO, 3 x 30 kWh + automated DR, price-aware"},
+    "leo_60_15_smart_px": {"battery": (60.0, 15.0), "dr": True, "smart": True, "price_k": PRICE_K,
+                           "label": "LEO, 3 x 60 kWh + automated DR, price-aware"},
 }
 
 # How the battery relates to the day-ahead plan in this evaluation (gateway/controller.py POLICIES). It follows the gateway's
@@ -298,6 +313,9 @@ def build_world(months: list[int] | None, scenario_path: str | None = None) -> N
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_bytes(pickle.dumps({**cached, **forecasts}))
 
+    from eval.iex_prices import load as load_prices, latest_same_date
+    prices = latest_same_date(load_prices(PRICE_FILE), {str(d) for w in weeks for d in w}) if PRICE_FILE.exists() else {}
+
     bandit, engagement = pretrain_bandit(hh, np.random.default_rng(scenario["sim"]["seed"] + 2))
 
     # DR event days: the top 5% of sampled days by forecast evening peak
@@ -305,6 +323,9 @@ def build_world(months: list[int] | None, scenario_path: str | None = None) -> N
     # works on any transformer.
     evpk = [max(sum(forecasts[d][p]["p50"][i] for p in PHASES) for i in range(43, 72)) for d in forecasts]
     dr_event_min_peak_kw = float(np.percentile(evpk, 95))
+    # Price-aware dispatch stands down (pure peak shaving) on forecast high-peak days: the top
+    # PEAK_DAY_PCT of days by forecast evening peak, where the DFPO peak cut is verified.
+    peak_day_kw = float(np.percentile(evpk, 100 - PEAK_DAY_PCT))
 
     # Automated-DR enrolment: its own rng so the world is unchanged.
     sd = scenario.get("smart_dr", {})
@@ -313,14 +334,19 @@ def build_world(months: list[int] | None, scenario_path: str | None = None) -> N
     has_ac = hh["id"].map(truth["has_ac"]).fillna(False).to_numpy(bool)
     hh["smart_pump"] = has_pump & (erng.random(len(hh)) < sd.get("pump_relay_share", 0.0))
     hh["smart_ac"] = has_ac & (erng.random(len(hh)) < sd.get("ac_controller_share", 0.0))
+    pump_sched = None
+    if "pump_pm_start" in truth.columns:   # per-home evening run: (kW, start IST, hours)
+        t = truth.reindex(hh["id"])
+        pump_sched = list(zip(t["pump_kw"].fillna(0).to_numpy(), t["pump_pm_start"].fillna(0).to_numpy(),
+                              (t["pump_minutes"].fillna(0) / 60.0).to_numpy()))
 
     W.update(dict(
         scenario=scenario, feeder=feeder, weather=weather.set_index("ts"), hh=hh,
         true_load=true_load[hh["id"]], net_load=net_load[hh["bus_id"]], true_pv=true_pv,
         weeks=weeks, outages=outages, shedding=load_shedding_days(scenario, weeks),
         forecasts=forecasts, bandit=bandit, engagement=engagement,
-        backup=backup_registry(feeder, scenario), dr_event_min_peak_kw=dr_event_min_peak_kw,
-        scenario_path=scenario_path,
+        backup=backup_registry(feeder, scenario), dr_event_min_peak_kw=dr_event_min_peak_kw, peak_day_kw=peak_day_kw,
+        scenario_path=scenario_path, prices=prices, pump_sched=pump_sched,
     ))
     print(f"world built in {time.perf_counter()-t0:.0f}s: {len(weeks)} week(s), "
           f"{len(W['shedding'])} load-shedding day(s), {len(W['backup'])} backup premises", flush=True)
@@ -401,6 +427,15 @@ def run_task(task: tuple[str, int]) -> list[dict]:
     for d in week:
         day_ts = pd.date_range(pd.Timestamp(d, tz="UTC") + pd.Timedelta(minutes=15), periods=96, freq="15min")
         local_h = ((day_ts.hour + day_ts.minute / 60.0 + 5.5) % 24).to_numpy()
+        # Day-ahead IEX prices (published the afternoon before), most recent year for this date,
+        # as the economics prices it (economics.yaml discom.price_year: latest).
+        px_shift = None
+        fc_eve_peak = max(sum(W["forecasts"][d][p]["p50"][i] for p in PHASES) for i in range(43, 72))
+        if cfg.get("price_k") and fc_eve_peak < W["peak_day_kw"]:
+            hp = W["prices"].get(str(d))
+            if hp is None:
+                raise ValueError(f"no IEX prices for {d}")
+            px_shift = cfg["price_k"] * np.array([hp[int((h - 0.25) % 24)] for h in local_h])
         # 15-min interval ENDING at ts; its local hour bucket is that of its start
         hour_bucket = (((day_ts - pd.Timedelta(minutes=15)) + IST).hour).to_numpy()
         base = W["net_load"].reindex(day_ts).to_numpy()
@@ -425,7 +460,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                 reserve_soc[p] = pre_outage_reserve_soc(block_spec[p], float(backup_cap[p].sum()), cut_h)
 
         # ---- Day-ahead: battery plan, then DR on the residual it can't cover.
-        plan = {p: plan_day(fc[p]["p50"], local_h, cap, power, soc[p], SOC_MIN, SOC_MAX, EFF)
+        plan = {p: plan_day(fc[p]["p50"], local_h, cap, power, soc[p], SOC_MIN, SOC_MAX, EFF, px_shift)
                 if battery else np.zeros(96) for p in PHASES}
         dr_red = np.zeros_like(base)
         m_dr = {"events": 0, "offers": 0, "accepted": 0, "holdout": 0, "verified_kwh": 0.0,
@@ -440,6 +475,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
             # run; LEO schedules it in the midday hour with the most forecast
             # solar surplus (lowest forecast feeder load).
             eve = [i for i in range(96) if 18.0 <= local_h[i] - 0.25 < 19.0]
+            sched = W["pump_sched"]
             lo, hi = sd["shift_window_ist"]
             fc_tot = sum(fc[p]["p50"] for p in PHASES)
             cand = [i for i in range(92) if lo <= local_h[i] - 0.25 and local_h[i + 3] <= hi]
@@ -447,6 +483,17 @@ def run_task(task: tuple[str, int]) -> list[dict]:
             m_dr["pump_slot_ist"] = float(local_h[s0] - 0.25)
             for i in np.where(hh["smart_pump"].to_numpy())[0]:
                 if rng.random() < sd["pump_override_prob"]:
+                    continue
+                if sched is not None:
+                    # This home's own evening run, moved whole into LEO's midday slot.
+                    kw, st, dur = sched[i]
+                    frac = np.clip(np.minimum(local_h, st + dur) - np.maximum(local_h - 0.25, st), 0.0, 0.25) / 0.25
+                    frac[local_h < 0.25] = 0.0
+                    e_kwh = kw * dur
+                    dr_red[:, i] += kw * frac
+                    dr_red[s0:s0 + 4, i] -= e_kwh / (4 * DT_H)
+                    m_dr["pump_shift_kwh"] += e_kwh
+                    m_dr["pump_shift_hh"] += 1
                     continue
                 dr_red[eve, i] += 0.75
                 dr_red[s0:s0 + 4, i] -= 0.75
@@ -486,7 +533,9 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                         m_dr["ac_curtail_kw"] += float(cut.mean())
                         m_dr["precool_kwh"] += sd["precool_frac"] * e
                         m_dr["ac_rebound_kwh"] += sd["rebound_frac"] * e
-                        m_dr["ac_paid_rs"] += sd["ac_event_payment_rs"]
+                        # Per kWh curtailed if the scenario says so (IGC trial: Rs 6-30/kWh offered), else flat per event.
+                        m_dr["ac_paid_rs"] += (sd["ac_payment_rs_per_kwh"] * e if "ac_payment_rs_per_kwh" in sd
+                                               else sd["ac_event_payment_rs"])
                         ac_kw_by_phase[hh["phase"].iat[i]] += float(cut.mean())
                 event = {"start_hour_frac": (local_h[w0] - 0.25) / 24, "duration_hours": 2.0,
                          "day_of_week_frac": d.weekday() / 7, "forecast_temp_c": temp, "hours_notice": 20.0}
@@ -593,7 +642,8 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                         i, load_kw=measured, busbar_v_pu=last_v["bus"][p], far_end_v_pu=last_v["far"][p],
                         soc=soc[p], block=block_spec[p], dvdp_pu_per_kw=dvdp[p], v_limit_pu=v_lim,
                         forecast_p50_kw=fc[p]["p50"], bias_kw=bias[p], local_hour=local_h,
-                        pre_outage=pre_outage, reserve_soc=reserve_soc[p], plan_kw=plan[p], policy=SWEEP_POLICY)
+                        pre_outage=pre_outage, reserve_soc=reserve_soc[p], plan_kw=plan[p], policy=SWEEP_POLICY,
+                        price_shift_kw=px_shift)
                     sp = decision.setpoint_kw
                     # BMS (world side): clip to what the pack can deliver or absorb.
                     if sp > 0:
@@ -708,6 +758,7 @@ def main() -> None:
     ap.add_argument("--configs", nargs="*", default=list(CONFIGS))
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--append", action="store_true", help="add/replace these configs in an existing sweep")
+    ap.add_argument("--no-db", action="store_true", help="write the JSON only, skip Postgres")
     ap.add_argument("--scenario", default=None, help="scenario YAML (default scenario.yaml), e.g. scenario_urban.yaml")
     args = ap.parse_args()
 
@@ -738,7 +789,10 @@ def main() -> None:
     os.makedirs("eval/results", exist_ok=True)
     with open(f"eval/results/{args.sweep_id}.json", "w") as fh:
         json.dump({"params": params, "rows": rows}, fh, default=str)
-    persist(args.sweep_id, rows, params)
+    if args.no_db:
+        print("--no-db: results only in the JSON file")
+    else:
+        persist(args.sweep_id, rows, params)
     print(f"done: {len(rows)} config-days in {time.perf_counter()-t0:.0f}s -> eval_day[{args.sweep_id}]")
 
 

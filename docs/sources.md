@@ -250,3 +250,22 @@ KERC Combined ESCOM Tariff Order 2025, Annexure-2(b), pp. 465-467; screenshots i
 
 ### BESCOM on the exchange: FY22 actuals (2026-12-03)
 KERC Tariff Order 2023 (BESCOM), ch. 4 APR for FY22, p. 36 (`arch/70511683892826.pdf`): IEX sale -2,935.68 MU (Rs 1,202.18 Cr, Rs 4.10/unit); IEX purchase 125.56 MU (Rs 49.49 Cr, Rs 3.94); UPCL actual Rs 11.54/unit against Rs 5.78 approved; p. 45: about Rs 414.50 Cr fixed cost paid for thermal backed down in the monsoon, "made good out of revenue realised in IEX from sale of surplus power". FY26 actuals are not public (APR for FY26 due with the FY28 order; the April 2026 APR order trued up FY24-25). Basis for valuing the evening at IEX prices as opportunity cost (`kerc.trc_valuation: iex`, owner's decision); the strict reg. 9(a) stack value Rs 5.56 is reported alongside.
+
+## Round 3 scenarios (2026-12-03): rural, peri-urban, urban
+
+Files: `scenario_rural_calibrated_r3.yaml`, `scenario_calibrated_r3.yaml` (peri-urban), `scenario_urban_calibrated_r3.yaml`; runs by `python -m eval.round3`.
+
+| Input | Rural | Peri-urban | Urban | Basis |
+|---|---|---|---|---|
+| DT rating, homes | 63 kVA, 100 | 100 kVA, 150 | 100 kVA, 150 | Rural ASSUMPTION (common village rating in the stock list); others unchanged |
+| Water pump ownership | 8% | 12% | 13% | CLASP 2024 (p. 28 figure) |
+| Pump habit | 0.75 kW, 15-35 min, one run 05:30-08:30 and one 17:00-20:30, start drawn per home | same | same | Rating/run length: owner's research (Bengaluru installer guides, 0.5-1 HP, 1,000 L tank ~31 min). Start times ASSUMPTION |
+| Rooftop PV share | 0.5% | 0.5% | 1% | PM Surya Ghar tracker (owner's research, 28 Nov 2026): Bengaluru Rural 696 installs (<0.5% of households), Bengaluru Urban 11,205 |
+| AC / cooler / geyser / washer | 4 / 8 / 2 / 6% | 10 / 35 / 6 / 22% | 17 / 20 / 7 / 22% | CLASP 2024 rural, overall, urban |
+| Irrigation pump-sets on the DT | 0 | 0 (was 10%) | 0 | Round 3 decision: the 10% was the statewide IP-set:domestic ratio, not the mix on a domestic DT; IP sets sit on their own DTs. With them and no rooftop PV the peri-urban DT overloaded mostly at 10-16 h (1,577 of 2,655 overload h/yr) and the rural 63 kVA DT failed >700%/yr. Without them rural homes average 124 kWh/month (CLASP rural 124) |
+| Mean use, kWh/home-month | 124 (base load fitted [0.0325, 0.065]) | 146 | 155 | `eval.calibrate_load` |
+| Unrecorded load (FITTED) | 0.184 | 0.163 | 0.131 | Fitted so the no-LEO failure rate matches: rural 7.63% (BESCOM total less Bangalore Urban and Rural, March-2026 sheet: 32,986 / 432,314), Hosakote 6.55%, Bangalore Urban 2.42%. calibrate_load gave 7.47%, ~6.5%, ~2.4% |
+| AC control | enrolment 48% (sensitivity 10/25/75%), cut 60%, override 20%, paid Rs 6/kWh curtailed | same | same | IGC smart-switch trial (Khanna et al. 2024): 60-69% appliance cut, 16-23% overridden, Rs 6-30/kWh offered with no effect of amount; enrolment unknown (trial sign-up ~1% of invited) |
+
+### Price-aware battery dispatch (round 3)
+The planner water-fills on load + k x day-ahead IEX price (`gateway/orchestrator/planner_shave.py`, `eval/sweep.py` PRICE_K), and stands down to pure peak shaving on the top 20% of days by forecast evening peak, where the DFPO peak cut is verified. Tuned on the round-2 peri-urban world (`eval/results/year_r2_px.json`): k = 0 / 1 / 3 / 10 gave BESCOM savings Rs 2.38 / 2.53 / 2.77 / 3.04 L/yr but verified peak cut 47.1 / 46.9 / 34.9 / 20.0 kW; with the peak-day stand-down k = 10 kept 41.4 kW, Rs 2.90 L/yr, failure 0.79%/yr (6.84% with no LEO), system NPV -3.49 L vs -6.67 L at k = 0. Chosen k = 10. The live gateway needs a daily IEX DAM price feed for this (not built; without prices it runs the old peak shaving).

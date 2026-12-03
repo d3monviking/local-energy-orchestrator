@@ -176,4 +176,5 @@ finance:
   opex_escalation_pct: 5              # ASSUMPTION: wages, insurance, cloud rise yearly; matched to KERC's 5% so neither side is flattered
   discount_rate: 0.10                 # operator's cost of capital; also used for the DISCOM (KERC says WACC; BESCOM's not looked up)
   horizon_years: 10
+  npv_target_rs: 500000              # owner's goal: operator NPV +Rs 5 L per DT; the results give the hardware price that reaches it
   target_payback_years: 5

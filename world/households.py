@@ -116,6 +116,25 @@ def assign_ownership_and_truth(
     return pd.DataFrame(appliance_rows), pd.DataFrame(truth_rows), ownership
 
 
+def _overlap(hour_ist: np.ndarray, start: np.ndarray, dur_h: np.ndarray) -> np.ndarray:
+    """Fraction of the 15-min interval starting at hour_ist covered by [start, start + dur)."""
+    return np.clip(np.minimum(hour_ist + 0.25, start + dur_h) - np.maximum(hour_ist, start), 0.0, 0.25) / 0.25
+
+
+def pump_schedule(ownership: pd.DataFrame, cfg: dict, seed: int) -> pd.DataFrame:
+    """Per-owner sump-to-overhead-tank pump habit: one morning and one
+    evening run at the home's own start times, each `minutes` long, drawn
+    once from cfg ranges. Own rng, so the rest of the world is unchanged."""
+    r = np.random.default_rng(seed)
+    n = len(ownership)
+    out = ownership.copy()
+    out["pump_kw"] = float(cfg.get("rating_kw", APPLIANCE_RATING_KW["pump"]))
+    out["pump_am_start"] = r.uniform(*cfg["am_start_ist"], size=n)
+    out["pump_pm_start"] = r.uniform(*cfg["pm_start_ist"], size=n)
+    out["pump_minutes"] = r.uniform(*cfg["minutes"], size=n)
+    return out
+
+
 def _bell(x: np.ndarray, center: np.ndarray, width: float) -> np.ndarray:
     return np.exp(-((x - center) ** 2) / (2 * width ** 2))
 
@@ -171,9 +190,17 @@ def generate_true_load(
     cooler_hours = ((hour_ist >= 9) & (hour_ist <= 22)).astype(float)
     cooler_kw = has_cooler * APPLIANCE_RATING_KW["cooler"] * cooler_duty * cooler_hours
 
-    # Pump: two fixed daily windows, no temperature dependence.
-    pump_window = (((hour_ist >= 6) & (hour_ist < 7)) | ((hour_ist >= 18) & (hour_ist < 19))).astype(float)
-    pump_kw = has_pump * APPLIANCE_RATING_KW["pump"] * pump_window
+    # Pump: two daily runs, no temperature dependence. Scenarios with a
+    # `households.pump` block give each owner its own start times and run
+    # length (ownership columns from pump_schedule); otherwise the original
+    # fixed 06-07 and 18-19 IST windows.
+    if "pump_am_start" in ownership:
+        dur = ownership["pump_minutes"].to_numpy()[:, None] / 60.0
+        pump_window = sum(_overlap(hour_ist, ownership[c].to_numpy()[:, None], dur) for c in ("pump_am_start", "pump_pm_start"))
+        pump_kw = has_pump * ownership["pump_kw"].to_numpy()[:, None] * pump_window
+    else:
+        pump_window = (((hour_ist >= 6) & (hour_ist < 7)) | ((hour_ist >= 18) & (hour_ist < 19))).astype(float)
+        pump_kw = has_pump * APPLIANCE_RATING_KW["pump"] * pump_window
 
     # Business load: extra draw during opening hours.
     business_hours = ((hour_ist >= 9) & (hour_ist <= 20)).astype(float)

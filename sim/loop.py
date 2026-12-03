@@ -546,6 +546,9 @@ def build_true_load(feeder, scenario: dict, weather_15min: pd.DataFrame, rng: np
                     return_truth: bool = False):
     _, truth, ownership = assign_ownership_and_truth(feeder.household, scenario["households"]["shares"], rng)
     hh_cfg = scenario["households"]
+    if hh_cfg.get("pump"):
+        from world.households import pump_schedule
+        ownership = pump_schedule(ownership, hh_cfg["pump"], scenario["sim"]["seed"] + 5)
     true_load = generate_true_load(feeder.household, ownership, weather_15min, rng,
                                    base_load_frac=tuple(hh_cfg.get("base_load_frac", (0.10, 0.20))))
     unrec = float(hh_cfg.get("unrecorded_load_frac", 0.0))

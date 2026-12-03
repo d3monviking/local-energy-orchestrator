@@ -165,6 +165,7 @@ def live_decision(
     plan_kw: Optional[np.ndarray] = None,
     policy: str = "resolve",
     params: PolicyParams = PolicyParams(),
+    price_shift_kw: Optional[np.ndarray] = None,
 ) -> tuple[Decision, float]:
     """One block's setpoint for interval i, and the updated forecast bias.
 
@@ -187,7 +188,7 @@ def live_decision(
     else:
         floor = max(block.soc_min, reserve_soc) if pre_outage else block.soc_min
         sp, rule = live_setpoint(i, measured, forecast_p50_kw, bias_kw, local_hour, soc, block.capacity_kwh,
-                                 block.power_kw, floor, block.soc_max, block.efficiency)
+                                 block.power_kw, floor, block.soc_max, block.efficiency, price_shift_kw)
         if policy != "resolve" and plan_kw is not None and not pre_outage:
             sp, rule = _follow_plan(i, plan_kw=plan_kw, resolved_sp=sp, measured=measured, forecast_p50_kw=forecast_p50_kw,
                                     soc=soc, block=block, local_hour=local_hour, max_ch=max_ch, max_dis=max_dis,

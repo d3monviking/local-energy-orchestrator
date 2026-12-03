@@ -14,3 +14,4 @@ docs/writeup/figures/
 # local planning notes
 docs/WORK_PLAN.md
 gateway_buffer.sqlite*
+eval/logs/

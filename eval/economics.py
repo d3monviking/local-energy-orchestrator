@@ -406,6 +406,8 @@ def run(sweep_id: str) -> dict:
     n_pumps, n_acs = smart_enrolment(load_scenario(Path(sp)) if sp else None)
     if sweep["params"].get("transformer_kva"):
         A["neighbourhood"]["transformer_kva"] = sweep["params"]["transformer_kva"]
+    if sp:
+        A["neighbourhood"]["households"] = int(load_scenario(Path(sp))["households"]["count"])
     for name in phys:
         phys[name]["smart_pumps"], phys[name]["smart_acs"] = n_pumps, n_acs
     base = phys["baseline"]
@@ -437,6 +439,14 @@ def run(sweep_id: str) -> dict:
                 lambda x: -at("capex", "battery_rs_per_kwh", x), 0.0, 50000.0)
             res["operator"]["grant_pct_needed_at_discom_max_rate"] = _solve(
                 lambda g: at("finance", "capital_grant_pct", g), 0.0, 100.0)
+            # Hardware cost targets: paid the DISCOM's maximum, what battery price (Rs/kWh) or
+            # inverter price (Rs per unit) gives the operator the target NPV (finance.npv_target_rs)?
+            tgt = A["finance"].get("npv_target_rs", 500000)
+            res["operator"]["npv_target_rs"] = tgt
+            res["operator"]["battery_price_for_target_npv"] = _solve(
+                lambda x: tgt - at("capex", "battery_rs_per_kwh", x), 0.0, 50000.0)
+            res["operator"]["inverter_price_for_target_npv"] = _solve(
+                lambda x: tgt - at("capex", "inverter_rs_per_unit", x), 0.0, 2000000.0)
             res["operator"]["npv_at_discom_max_rate"] = evaluate(name, cfg, phys[name], base, A, n_backup,
                                                                  energy_rate=dmax)["operator"]["npv"]
         # Household share alpha is a transfer: every rupee of DFPO revenue
