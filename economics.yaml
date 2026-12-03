@@ -141,6 +141,18 @@ kerc:
   transmission_loss_pct: 2.816        # KPTCL approved FY2026-27 (KPTCL Tariff Order 2025, Table 5.3: 2.866 / 2.816 / 2.766 for FY26-28); owner's research, via the reproductions in the ESCOM and HRECS tariff orders, primary not opened
   distribution_loss_upstream_pct: 2.76 # BESCOM HT (11 kV) wheeling loss approved in the KERC Combined ESCOM Tariff Order 2025, s. 6.10; owner's research via ClimeQuant tracker, primary not opened. DT and LT losses are in the power flow
   benefit_escalation_pct: 5           # KERC reg. 6-7: energy and demand savings escalate 5% a year
+  # KERC reg. 9(a): avoided cost for the TRC/RIM tests = weighted average of the highest
+  # marginal cost of power purchase, top 10% of the energy stack, past one year. Proxy until
+  # BESCOM's actual FY26 purchases are public: the approved FY2026-27 stack, KERC Combined
+  # ESCOM Tariff Order 2025, Annexure-2(b) pp. 465-467 (arch/annexure_2b/ screenshots).
+  # Top 10% of 45,924 MU by variable charge: bundled solar VVNL 11.10, KUSUM-C 7.71,
+  # Bhadra 6.12, YCCP gas 6.04, bundled coal VVNL 5.95, solar 5.61, UPCL 5.25, Kudgi 5.16
+  # (part) -> Rs 5.56/kWh. The approved stack has no exchange purchases, so last year's
+  # actual figure is likely higher if BESCOM bought on IEX in the evening.
+  avoided_cost_rs_per_kwh: 5.56
+  # The test values evening (peak-hour) kWh cut at avoided_cost; kWh moved into other hours
+  # at that day's IEX prices. The regulation is written for energy savings and does not say
+  # how to value shifted energy; this reading is ours.
   # Not in KERC's tests as a benefit: the DFPO incentive/penalty (reg. 3.4(d)). The TRC
   # test counts avoided power purchase, avoided distribution costs and avoided
   # intra-state transmission charges (the last is not modelled).

@@ -272,11 +272,20 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     # avoided power purchase and avoided distribution costs. Payments between
     # DISCOM, operator and households are transfers and drop out, and so does
     # the DFPO incentive/penalty, which is not among KERC's listed benefits.
-    trc_benefits = pv(discom["power_purchase_saved"] + discom["dt_failures_avoided"], eb)
+    trc_purchase = discom["power_purchase_saved"]          # at IEX prices, if no KERC default given
+    ac = kc.get("avoided_cost_rs_per_kwh")
+    if ac is not None and "import_cost_oth" in phys and "import_cost_oth" in base:
+        pk = slice(*A["tariffs"]["peak_hours_ist"])
+        eve_cut = float(base["import_h"][pk].sum() - phys["import_h"][pk].sum())
+        trc_purchase = gross_up * (eve_cut * ac + base["import_cost_oth"] - phys["import_cost_oth"])
+    trc_iex = pv(discom["power_purchase_saved"] + discom["dt_failures_avoided"], eb)
+    trc_benefits = pv(trc_purchase + discom["dt_failures_avoided"], eb)
     trc_costs = -asset_pv + pv(opex_total, eo)
     kerc_tests = {"gross_up": gross_up, "trc_benefits_pv": trc_benefits, "trc_costs_pv": trc_costs,
                   "trc_npv": trc_benefits - trc_costs,
-                  "trc_bc_ratio": trc_benefits / trc_costs if trc_costs > 0 else None}
+                  "trc_bc_ratio": trc_benefits / trc_costs if trc_costs > 0 else None,
+                  "avoided_cost_rs_per_kwh": ac,
+                  "trc_bc_ratio_at_iex": trc_iex / trc_costs if trc_costs > 0 else None}
 
     # ---- Households and reliability
     avg_load_kw = base["energy_served_kwh"] / 8760.0
