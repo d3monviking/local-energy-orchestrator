@@ -135,6 +135,11 @@ CONFIGS = {
     "leo_90_15_pxg": {"battery": (90.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 90 kWh, price-aware, rating guard"},
     "leo_60_15_pxg85": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": 0.85, "label": "LEO, 3 x 60 kWh, price-aware, guard at 85% of rating"},
     "leo_90_15_pxg85": {"battery": (90.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": 0.85, "label": "LEO, 3 x 90 kWh, price-aware, guard at 85% of rating"},
+    "dr_system": {"battery": None, "dr": True, "dr_system": True, "label": "LEO software + DR on system-peak evenings, all homes offered"},
+    "leo_60_15_drsys": {"battery": (60.0, 15.0), "dr": True, "dr_system": True, "label": "LEO, 3 x 60 kWh + DR on system-peak evenings"},
+    "dr_system_paid": {"battery": None, "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "DR on system-peak evenings, all homes, offers of Rs 25-100 per event"},
+    "leo_60_15_drsys_paid": {"battery": (60.0, 15.0), "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "LEO, 3 x 60 kWh + paid DR on system-peak evenings"},
+    "leo_60_15_irt": {"battery": (60.0, 15.0), "dr": True, "planner": "irt", "label": "LEO, 3 x 60 kWh, Huang et al. reference-trajectory plan on IEX prices with rating protection"},
     "leo_30_15_smart_px": {"battery": (30.0, 15.0), "dr": True, "smart": True, "price_k": PRICE_K,
                            "label": "LEO, 3 x 30 kWh + automated DR, price-aware"},
     "leo_60_15_smart_px": {"battery": (60.0, 15.0), "dr": True, "smart": True, "price_k": PRICE_K,
@@ -340,6 +345,12 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
     # Price-aware dispatch stands down (pure peak shaving) on forecast high-peak days: the top
     # PEAK_DAY_PCT of days by forecast evening peak, where the DFPO peak cut is verified.
     peak_day_kw = float(np.percentile(evpk, 100 - PEAK_DAY_PCT))
+    # System-peak DR days (config dr_system): Karnataka's peak-stress evenings are March-April
+    # (owner's research, CEA RA plan / SLDC), plus the sampled days whose 18-22 h IEX price is in the
+    # top 10% (scarcity evenings). Independent of this transformer's own load.
+    eve_px = {d: float(np.mean(prices[d][18:22])) for d in prices}
+    px_cut = float(np.percentile(list(eve_px.values()), 90)) if eve_px else float("inf")
+    sys_dr_days = {d for d in eve_px if pd.Timestamp(d).month in (3, 4) or eve_px[d] >= px_cut}
 
     # Automated-DR enrolment: its own rng so the world is unchanged.
     sd = scenario.get("smart_dr", {})
@@ -360,7 +371,7 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
         weeks=weeks, outages=outages, shedding=load_shedding_days(scenario, weeks),
         forecasts=forecasts, bandit=bandit, engagement=engagement,
         backup=backup_registry(feeder, scenario), dr_event_min_peak_kw=dr_event_min_peak_kw, peak_day_kw=peak_day_kw,
-        scenario_path=scenario_path, prices=prices, pump_sched=pump_sched,
+        scenario_path=scenario_path, prices=prices, pump_sched=pump_sched, sys_dr_days=sys_dr_days,
     ))
     print(f"world built in {time.perf_counter()-t0:.0f}s: {len(weeks)} week(s), "
           f"{len(W['shedding'])} load-shedding day(s), {len(W['backup'])} backup premises", flush=True)
@@ -479,8 +490,24 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                 reserve_soc[p] = pre_outage_reserve_soc(block_spec[p], float(backup_cap[p].sum()), cut_h)
 
         # ---- Day-ahead: battery plan, then DR on the residual it can't cover.
-        plan = {p: plan_day(fc[p]["p50"], local_h, cap, power, soc[p], SOC_MIN, SOC_MAX, EFF, px_shift, guard_kw)
-                if battery else np.zeros(96) for p in PHASES}
+        if cfg.get("planner") == "irt":
+            # Huang et al. reference-trajectory plan (planner_irt.py): IEX prices + rating protection,
+            # pulled toward a blend of similar past days' perfect-foresight trajectories (this week excluded).
+            from gateway.orchestrator.irt import blend_reference_trajectory
+            from gateway.orchestrator.planner_irt import solve_day
+            feats = W["irt_features"]
+            wk = {str(x) for x in week}
+            lib_f = feats[~feats["date"].isin(wk)]
+            tgt = feats[feats["date"] == str(d)].iloc[0]
+            pr_iv = W["irt_prices"][str(d)]
+            plan = {}
+            for p in PHASES:
+                ref, _ = blend_reference_trajectory(tgt, lib_f, W["irt_lib"][config_name], p)
+                plan[p] = solve_day(fc[p]["p50"], pr_iv, cap, power, soc[p], SOC_MIN, SOC_MAX, EFF,
+                                    rating_kw_phase, ref_soc=ref)[0]
+        else:
+            plan = {p: plan_day(fc[p]["p50"], local_h, cap, power, soc[p], SOC_MIN, SOC_MAX, EFF, px_shift, guard_kw)
+                    if battery else np.zeros(96) for p in PHASES}
         dr_red = np.zeros_like(base)
         m_dr = {"events": 0, "offers": 0, "accepted": 0, "holdout": 0, "verified_kwh": 0.0,
                 "incentive_rs": 0.0, "rebound_kwh": 0.0, "target_kw": 0.0, "reduction_kw": 0.0,
@@ -524,8 +551,17 @@ def run_task(task: tuple[str, int]) -> list[dict]:
             starts = [i for i in range(96 - DR_WINDOW_INTERVALS - REBOUND_INTERVALS)
                       if DR_SEARCH_IST[0] <= local_h[i] - 0.25 < DR_SEARCH_IST[1]]
             fc_peak = float(max(sum(fc[p]["p50"][i] for p in PHASES) for i in range(96) if 16.5 <= local_h[i] < 23.5))
-            if starts and excess.max() > 0 and fc_peak >= W["dr_event_min_peak_kw"]:
-                w0 = max(starts, key=lambda i: excess[i:i + DR_WINDOW_INTERVALS].sum())
+            sys_mode = bool(cfg.get("dr_system"))
+            hp_d = W["prices"].get(str(d))
+            if sys_mode:
+                fire = bool(starts) and str(d) in W["sys_dr_days"] and hp_d is not None
+            else:
+                fire = bool(starts) and excess.max() > 0 and fc_peak >= W["dr_event_min_peak_kw"]
+            if fire:
+                if sys_mode:   # the dearest 2 h of the evening, offered to every eligible home
+                    w0 = max(starts, key=lambda i: sum(hp_d[int((local_h[j] - 0.25) % 24)] for j in range(i, i + DR_WINDOW_INTERVALS)))
+                else:
+                    w0 = max(starts, key=lambda i: excess[i:i + DR_WINDOW_INTERVALS].sum())
                 win = slice(w0, w0 + DR_WINDOW_INTERVALS)
                 m_dr["events"] = 1
                 temp = float(ambient[win].mean())
@@ -559,10 +595,13 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                 event = {"start_hour_frac": (local_h[w0] - 0.25) / 24, "duration_hours": 2.0,
                          "day_of_week_frac": d.weekday() / 7, "forecast_temp_c": temp, "hours_notice": 20.0}
                 for p in PHASES:
-                    target = float(np.clip(resid[p][win] - rating_kw_phase, 0, None).max()) - ac_kw_by_phase[p]
-                    if target <= 0:
-                        continue
-                    m_dr["target_kw"] += target
+                    if sys_mode:
+                        target = float("inf")
+                    else:
+                        target = float(np.clip(resid[p][win] - rating_kw_phase, 0, None).max()) - ac_kw_by_phase[p]
+                        if target <= 0:
+                            continue
+                        m_dr["target_kw"] += target
                     def eligible(hid):
                         past = last_offer.get(hid, [])
                         return (not past or (d - past[-1]).days >= MIN_DAYS_BETWEEN_OFFERS) and \
@@ -573,13 +612,17 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                     n_hold = int(len(pool) * HOLDOUT_FRAC)
                     m_dr["holdout"] += n_hold
                     scored = []
+                    # Value of a kWh cut: in system mode the evening IEX price of the window, else the fixed value.
+                    v_dr = (float(np.mean([hp_d[int((local_h[j] - 0.25) % 24)] for j in range(w0, w0 + DR_WINDOW_INTERVALS)]))
+                            if sys_mode else V_RUPEES_PER_KWH)
                     for i in pool[n_hold:]:
                         hid_ = hh["id"].iat[i]
                         eng = engagement_features(
                             engagement[hid_],
                             float((d - last_offer[hid_][-1]).days) if hid_ in last_offer else 30.0,
                             sum((d - x).days < 30 for x in last_offer.get(hid_, [])))
-                        scored.append((i, choose_level(bandit, hh["dr_features"].iat[i], eng, event, V_RUPEES_PER_KWH)))
+                        scored.append((i, choose_level(bandit, hh["dr_features"].iat[i], eng, event, v_dr,
+                                                     levels=tuple(l for l in (0.0, 25.0, 50.0, 100.0) if l >= cfg.get("dr_min_offer", 0.0)))))
                     scored.sort(key=lambda s: -s[1]["profit"])
                     predicted = 0.0
                     for i, choice in scored:
@@ -661,7 +704,8 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                         i, load_kw=measured, busbar_v_pu=last_v["bus"][p], far_end_v_pu=last_v["far"][p],
                         soc=soc[p], block=block_spec[p], dvdp_pu_per_kw=dvdp[p], v_limit_pu=v_lim,
                         forecast_p50_kw=fc[p]["p50"], bias_kw=bias[p], local_hour=local_h,
-                        pre_outage=pre_outage, reserve_soc=reserve_soc[p], plan_kw=plan[p], policy=SWEEP_POLICY,
+                        pre_outage=pre_outage, reserve_soc=reserve_soc[p], plan_kw=plan[p],
+                        policy="hybrid" if cfg.get("planner") == "irt" else SWEEP_POLICY,
                         price_shift_kw=px_shift, limit_kw=guard_kw)
                     sp = decision.setpoint_kw
                     # BMS (world side): clip to what the pack can deliver or absorb.
@@ -770,6 +814,43 @@ def persist(sweep_id: str, rows: list[dict], params: dict) -> None:
     conn.close()
 
 
+def build_irt_library(cfg_names: list[str]) -> None:
+    """Huang et al.'s reference library (gateway/orchestrator/planner_irt.py): a perfect-foresight
+    solve per day and phase over the whole simulated year (true net load, IEX prices), and each
+    day's similarity features. Days in the week being run are excluded when blending (run_task)."""
+    from eval.iex_prices import load as load_prices, latest_same_date
+    from gateway.orchestrator.irt import compute_daily_features
+    from gateway.orchestrator.planner_irt import build_library
+    t0 = time.perf_counter()
+    nb = W["scenario"]["neighbourhood"]
+    rating_kw_phase = nb["transformer_kva"] / 3.0 * 0.95
+    net = W["net_load"]
+    days = sorted({str((ts - pd.Timedelta(minutes=15)).date()) for ts in net.index})
+    phase_load = {}
+    for p in PHASES:
+        cols = net.columns[(W["hh"]["phase"] == p).to_numpy()]
+        series = net[cols].sum(axis=1)
+        phase_load[p] = {}
+        for dd in days:
+            idx = pd.date_range(pd.Timestamp(dd, tz="UTC") + pd.Timedelta(minutes=15), periods=96, freq="15min")
+            v = series.reindex(idx).to_numpy()
+            if not np.isnan(v).any():
+                phase_load[p][dd] = v
+    allp = latest_same_date(load_prices(PRICE_FILE), set(days))
+    price_iv = {}
+    for dd, hp in allp.items():
+        idx = pd.date_range(pd.Timestamp(dd, tz="UTC") + pd.Timedelta(minutes=15), periods=96, freq="15min")
+        lh = ((idx.hour + idx.minute / 60.0 + 5.5) % 24).to_numpy()
+        price_iv[dd] = np.array([hp[int((h - 0.25) % 24)] for h in lh])
+    wx = W["weather"].reset_index()
+    feats = compute_daily_features(wx, nb["centroid_lat"], nb["centroid_lon"])
+    W["irt_prices"], W["irt_features"], W["irt_lib"] = price_iv, feats, {}
+    for c in cfg_names:
+        cap, power = CONFIGS[c]["battery"]
+        W["irt_lib"][c] = build_library(phase_load, price_iv, cap, power, SOC_MIN, SOC_MAX, EFF, rating_kw_phase)
+    print(f"IRT library: {len(days)} days x {len(PHASES)} phases in {time.perf_counter()-t0:.0f}s", flush=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sweep-id", required=True)
@@ -782,6 +863,8 @@ def main() -> None:
     args = ap.parse_args()
 
     build_world(args.months, args.scenario, skip_forecasts=set(args.configs) == {"baseline"})
+    if any(CONFIGS[c].get("planner") == "irt" for c in args.configs):
+        build_irt_library([c for c in args.configs if CONFIGS[c].get("planner") == "irt"])
     tasks = [(c, w) for w in range(len(W["weeks"])) for c in args.configs]
     t0 = time.perf_counter()
     rows: list[dict] = []

@@ -175,7 +175,7 @@ class LinUCB:
 
 def choose_level(
     bandit: LinUCB, household: dict, engagement: dict, event: dict, v_rupees_per_kwh: float = ENERGY_RS_PER_KWH,
-    sms_cost_rupees: float = 0.145,
+    sms_cost_rupees: float = 0.145, levels: tuple = LEVELS,
 ) -> dict:
     """§5.4's selection rule, run once per eligible household per event:
     try every offer, score each, argmax expected profit. The payout is
@@ -185,7 +185,7 @@ def choose_level(
     hours = max(float(event.get("duration_hours", 2.0)), 0.25)
     kwh_if_accepted = max(0.05, ACCEPTED_REDUCTION_FRAC * float(household.get("typical_window_kw", 1.0)) * hours)
     best = None
-    for level in LEVELS:
+    for level in levels:
         x = build_feature_vector(household, engagement, event, level)
         predicted_kwh, bonus = bandit.score(x)
         exploration_kwh = max(0.0, predicted_kwh + bonus)

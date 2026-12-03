@@ -15,3 +15,6 @@
    gateway (too slow with per-interval power-flow limits). Try it as the dispatch with IEX prices in place of ToD, a fixed
    per-phase rating limit (no extra power flows) and an overload penalty, against plain and price-aware, on one region
    first. It is the principled version of "price-aware without hurting the transformer".
+5. Economics only: "smart meters arrive" DR scenario (no per-transformer hardware for DR-only) and the CEEW market stack
+   (DFPO + energy + location availability X + emergency) for operator-owned and BESCOM-owned; battery price range at
+   Indian bulk prices alongside Rs 5,000/kWh.
