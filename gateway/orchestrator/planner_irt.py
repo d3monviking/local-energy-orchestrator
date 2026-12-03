@@ -8,6 +8,7 @@ reference signals instead of trusting one forecast. Here, per phase and per day:
              + w_over * sum_t o_t dt + w_over2 * sum_t o_t^2 dt     load above the transformer rating (protection first)
              + w_knee * sum_t k_t^2 dt                              load above 75% of it (flattening, with a margin)
              + mu * sum_t (cap * (s_t - ref_t))^2                  deviation from the IRT reference SoC trajectory
+             + w_peak * max_{t in evening} (load_t + c_t - d_t)     optional: capacity value of the evening peak (DFPO days)
     subject to s_{t+1} = s_t + (eff c_t - d_t / eff) dt / cap,  soc_min <= s <= soc_max,
                0 <= c_t, d_t <= power,  d_t <= load_t (no backfeed),  o_t >= load_t + c_t - d_t - limit, o_t >= 0,
                k_t >= load_t + c_t - d_t - 0.75 limit, k_t >= 0.
@@ -37,10 +38,14 @@ KNEE_RS_PER_KW2H = 1.0      # quadratic weight on draw above the knee: spends st
 
 def solve_day(load_kw: np.ndarray, price_rs_kwh: np.ndarray, cap: float, power: float, soc0: float,
               soc_min: float, soc_max: float, eff: float, limit_kw: float,
-              ref_soc: np.ndarray | None = None, soc_end: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+              ref_soc: np.ndarray | None = None, soc_end: float | None = None,
+              peak_rs_per_kw: float = 0.0, peak_mask: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """(setpoints kW, + = discharge; SoC fraction at the end of each interval) for one phase-day."""
     n = len(load_kw)
-    L = np.asarray(load_kw, float)
+    L = pd.Series(np.asarray(load_kw, float)).interpolate().bfill().ffill().to_numpy()   # forecast gaps
+    if not np.isfinite(L).all():
+        return np.zeros(n), np.full(n, soc0)
+    price_rs_kwh = pd.Series(np.asarray(price_rs_kwh, float)).interpolate().bfill().ffill().to_numpy()
     c, d, o = cp.Variable(n, nonneg=True), cp.Variable(n, nonneg=True), cp.Variable(n, nonneg=True)
     k = cp.Variable(n, nonneg=True)
     s = cp.Variable(n + 1)
@@ -51,6 +56,9 @@ def solve_day(load_kw: np.ndarray, price_rs_kwh: np.ndarray, cap: float, power: 
     obj = (cp.sum(cp.multiply(price_rs_kwh, c - d)) * DT_H + WEAR_RS_PER_KWH * cp.sum(c + d) * DT_H
            + OVER_RS_PER_KWH * cp.sum(o) * DT_H + OVER2_RS_PER_KW2H * cp.sum_squares(o) * DT_H
            + KNEE_RS_PER_KW2H * cp.sum_squares(k) * DT_H)
+    if peak_rs_per_kw > 0 and peak_mask is not None and np.any(peak_mask):
+        # Capacity value: the day's evening peak draw is what DFPO verification measures on stressed days.
+        obj = obj + peak_rs_per_kw * cp.max((L + c - d)[np.where(peak_mask)[0]])
     if ref_soc is not None:
         obj = obj + MU_RS_PER_KWH2 * cp.sum_squares(cap * (s[1:] - ref_soc))
     prob = cp.Problem(cp.Minimize(obj), cons)

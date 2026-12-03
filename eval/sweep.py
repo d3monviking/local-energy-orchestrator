@@ -140,6 +140,7 @@ CONFIGS = {
     "dr_system_paid": {"battery": None, "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "DR on system-peak evenings, all homes, offers of Rs 25-100 per event"},
     "leo_60_15_drsys_paid": {"battery": (60.0, 15.0), "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "LEO, 3 x 60 kWh + paid DR on system-peak evenings"},
     "leo_60_15_irt": {"battery": (60.0, 15.0), "dr": True, "planner": "irt", "label": "LEO, 3 x 60 kWh, Huang et al. reference-trajectory plan on IEX prices with rating protection"},
+    "leo_60_15_irt2": {"battery": (60.0, 15.0), "dr": True, "planner": "irt", "irt_peak_value": 110.0, "label": "LEO, 3 x 60 kWh, IRT plan + evening-peak capacity value on high-peak days (Rs 4,000/kW-yr over ~36 verification days)"},
     "leo_30_15_smart_px": {"battery": (30.0, 15.0), "dr": True, "smart": True, "price_k": PRICE_K,
                            "label": "LEO, 3 x 30 kWh + automated DR, price-aware"},
     "leo_60_15_smart_px": {"battery": (60.0, 15.0), "dr": True, "smart": True, "price_k": PRICE_K,
@@ -497,14 +498,23 @@ def run_task(task: tuple[str, int]) -> list[dict]:
             from gateway.orchestrator.planner_irt import solve_day
             feats = W["irt_features"]
             wk = {str(x) for x in week}
-            lib_f = feats[~feats["date"].isin(wk)]
-            tgt = feats[feats["date"] == str(d)].iloc[0]
+            lib_dates = set(W["irt_lib"][config_name]["date"])
+            num = ["mean_temp_c", "max_temp_c", "clear_sky_index"]
+            lib_f = feats[~feats["date"].isin(wk) & feats["date"].isin(lib_dates) & feats[num].notna().all(axis=1)]
+            tgt_rows = feats[feats["date"] == str(d)]
+            tgt = tgt_rows.iloc[0] if len(tgt_rows) and tgt_rows[num].notna().all(axis=1).iloc[0] else None
             pr_iv = W["irt_prices"][str(d)]
             plan = {}
             for p in PHASES:
-                ref, _ = blend_reference_trajectory(tgt, lib_f, W["irt_lib"][config_name], p)
+                ref = None
+                if tgt is not None:
+                    ref, _ = blend_reference_trajectory(tgt, lib_f, W["irt_lib"][config_name], p)
+                    ref = ref if np.isfinite(ref).all() and ref.max() > 0 else None   # no usable similar days: price + rating only
+                # irt_peak_value: Rs per kW of evening peak on forecast high-peak days (the DFPO verification days).
+                pw = cfg.get("irt_peak_value", 0.0) if fc_eve_peak >= W["peak_day_kw"] else 0.0
                 plan[p] = solve_day(fc[p]["p50"], pr_iv, cap, power, soc[p], SOC_MIN, SOC_MAX, EFF,
-                                    rating_kw_phase, ref_soc=ref)[0]
+                                    rating_kw_phase, ref_soc=ref, peak_rs_per_kw=pw,
+                                    peak_mask=(local_h > 16.5) & (local_h <= 23.5))[0]
         else:
             plan = {p: plan_day(fc[p]["p50"], local_h, cap, power, soc[p], SOC_MIN, SOC_MAX, EFF, px_shift, guard_kw)
                     if battery else np.zeros(96) for p in PHASES}
