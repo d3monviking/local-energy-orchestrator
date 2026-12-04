@@ -54,7 +54,7 @@ for reg in REG:
         if has(sid, c):
             print("  " + line(sid, c))
 
-print("\n## D. BESCOM acts on LEO's escalations (+2.5% tap, phases rebalanced)")
+print("\n## D. BESCOM acts on LEO's escalations (phases rebalanced; no tap change on <=100 kVA)")
 for reg in REG:
     sid, ref = f"r3_{reg}_fix", f"r3_{reg}_irt"
     if not ex(sid):
@@ -77,3 +77,10 @@ if ex(sid):
             r, dmax, opm, x, hh, ph = row(sid, c)
             sp = app_split(sid, c) if c.endswith("_app") else None
             print("  " + line(sid, c) + (f" | DR kWh {ph['dr_verified_kwh']:.0f} (shift {sp['shift']:.0f} cool {sp['cool']:.0f})" if sp else ""))
+
+print("\n## F. Urban with e-scooter charging (0.75 kW x 3 h) instead of 3.3 kW x 1 h car charging")
+sid = "r3_urban_ev2w"
+if ex(sid):
+    for c in ("dr_only_app", "dr_system_app", "leo_60_15", "leo_60_15_px", "leo_60_15_pxg"):
+        if has(sid, c):
+            print("  " + line(sid, c))
