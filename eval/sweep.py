@@ -178,6 +178,12 @@ CONFIGS = {
     "leo_60_15_cc": {"battery": (60.0, 15.0), "dr": True, "charge_cap": True, "label": "LEO, 3 x 60 kWh, charging capped at rating"},
     "leo_60_15_px_cc": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "charge_cap": True, "label": "LEO, 3 x 60 kWh, price-aware, charging capped"},
     "leo_60_15_pxg_cc": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "charge_cap": True, "label": "LEO, 3 x 60 kWh, rating guard, charging capped"},
+    # Final recommended design (round 5): price-aware with rating guard, charging capped, appliance DR on the p90 trigger.
+    # Guard on ordinary days only; forecast peak days are plain shave (round 5b, after seed 7 showed the
+    # guard under-protects heavy DTs when the p50 forecast is low).
+    "leo_60_15_pxgd": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True, "label": "LEO, 3 x 60 kWh, price-aware with rating guard on ordinary days, plain shave on peak days"},
+    "leo_60_15_final2": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True, "charge_cap": True, "label": "LEO final v2: pxgd + charging capped + appliance DR (p90)"},
+    "leo_60_15_final": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "charge_cap": True, "label": "LEO final: 3 x 60 kWh, price-aware, rating guard, charging capped, appliance DR (p90)"},
     "dr_system_paid": {"battery": None, "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "DR on system-peak evenings, all homes, offers of Rs 25-100 per event"},
     "leo_60_15_drsys_paid": {"battery": (60.0, 15.0), "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "LEO, 3 x 60 kWh + paid DR on system-peak evenings"},
     "leo_60_15_irt": {"battery": (60.0, 15.0), "dr": True, "planner": "irt", "label": "LEO, 3 x 60 kWh, Huang et al. reference-trajectory plan on IEX prices with rating protection"},
@@ -516,7 +522,12 @@ def run_task(task: tuple[str, int]) -> list[dict]:
         ccap_kw = rating_kw_phase if cfg.get("charge_cap") else None
         fc_eve_peak = max(sum(W["forecasts"][d][p]["p50"][i] for p in PHASES) for i in range(43, 72))
         # Rating guard: the planner itself protects the transformer, so prices apply every day.
-        if cfg.get("price_k") and (cfg.get("rating_guard") or fc_eve_peak < W["peak_day_kw"]):
+        # guard_offpeak: the guard design only on days not forecast as peak days; on forecast peak days
+        # plain peak shave (no price, no guard), as the plain price-aware design does.
+        peak_day = fc_eve_peak >= W["peak_day_kw"]
+        if cfg.get("guard_offpeak") and peak_day:
+            guard_kw = None
+        if cfg.get("price_k") and ((cfg.get("rating_guard") and not (cfg.get("guard_offpeak") and peak_day)) or not peak_day):
             hp = W["prices"].get(str(d))
             if hp is None:
                 raise ValueError(f"no IEX prices for {d}")

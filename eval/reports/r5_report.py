@@ -49,7 +49,7 @@ for reg in REG:
     sid = f"r3_{reg}_irt"
     print(f"-- {reg}")
     for c in ("leo_60_15_nodr", "leo_60_15", "leo_60_15_app", "leo_45_15_nodr", "leo_45_15_app", "leo_30_15_app",
-              "leo_60_15_cc", "leo_60_15_px", "leo_60_15_px_cc", "leo_60_15_pxg", "leo_60_15_pxg_cc", "leo_45_15_pxg_app", "dr_only_app90", "leo_60_15_app90", "leo_45_15_app90",
+              "leo_60_15_cc", "leo_60_15_px", "leo_60_15_px_cc", "leo_60_15_pxg", "leo_60_15_pxg_cc", "leo_60_15_final", "leo_60_15_pxg85", "leo_60_15_pxgd", "leo_60_15_final2", "leo_45_15_pxg_app", "dr_only_app90", "leo_60_15_app90", "leo_45_15_app90",
               "leo_30_15_app90", "leo_60_15_pxg_app90", "leo_45_15_pxg_app90"):
         if has(sid, c):
             print("  " + line(sid, c))
@@ -65,7 +65,7 @@ for reg in REG:
           f"{r0['undervoltage_customer_hours_base']/hh:.0f} | no LEO, BESCOM fixed: fail {r1['dt_failure_rate_pct_base']:.2f}% over h "
           f"{r1['overload_hours_base']:.0f} lowV h/home {r1['undervoltage_customer_hours_base']/hh:.0f} "
           f"highV h/home {phys['baseline']['cust_min_over']/60/hh:.0f} (as is {prep(ref)[1]['baseline']['cust_min_over']/60/hh:.0f})")
-    for c in ("dr_only_app", "leo_60_15", "leo_60_15_px", "leo_60_15_pxg"):
+    for c in ("dr_only_app", "leo_60_15", "leo_60_15_px", "leo_60_15_pxg", "leo_60_15_pxg_cc", "leo_60_15_final"):
         if has(sid, c):
             print("  " + line(sid, c, f" | highV h/home {phys[c]['cust_min_over']/60/hh:.0f}"))
 
@@ -93,3 +93,14 @@ if ex(sid):
         if has(sid, c):
             alt = at_max(sid, c, STD)[2]
             print("  " + line(sid, c, f" | at the 15 kW inverter price {L(alt)} L", mods=VIL))
+
+print("\n## H. Second weather/load seed (seed 7, same scenarios): are the rankings stable?")
+for reg in REG:
+    sid, ref = f"r3_{reg}_s2", f"r3_{reg}_irt"
+    if not ex(sid):
+        print(f"{reg}: not run"); continue
+    print(f"-- {reg}")
+    for c in ("dr_only_app90", "leo_60_15", "leo_60_15_px", "leo_60_15_pxg", "leo_60_15_final", "leo_60_15_pxg85", "leo_60_15_pxgd", "leo_60_15_final2"):
+        if has(sid, c):
+            ref_np = L(at_max(ref, c, STD)[2]) if has(ref, c) else "  -  "
+            print("  " + line(sid, c, f" | seed 1 op NPV {ref_np} L"))
