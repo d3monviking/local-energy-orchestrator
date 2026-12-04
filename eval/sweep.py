@@ -157,6 +157,13 @@ CONFIGS = {
     "leo_45_15_nodr": {"battery": (45.0, 15.0), "dr": False, "label": "LEO, 3 x 45 kWh, no DR"},
     "leo_60_15_nodr": {"battery": (60.0, 15.0), "dr": False, "label": "LEO, 3 x 60 kWh, no DR"},
     "leo_45_15_pxg_app": {"battery": (45.0, 15.0), "dr": True, "dr_appliance": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 45 kWh, price-aware with rating guard + appliance DR"},
+    # DR triggered from the p90 forecast at 90% of the rating (dr_trigger_p90), appliance-based response.
+    "dr_only_app90": {"battery": None, "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "label": "Appliance DR, p90 trigger at 90% of rating, no storage"},
+    "leo_60_15_app90": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "label": "LEO, 3 x 60 kWh + appliance DR, p90 trigger"},
+    "leo_45_15_app90": {"battery": (45.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "label": "LEO, 3 x 45 kWh + appliance DR, p90 trigger"},
+    "leo_30_15_app90": {"battery": (30.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "label": "LEO, 3 x 30 kWh + appliance DR, p90 trigger"},
+    "leo_60_15_pxg_app90": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 60 kWh, price-aware with rating guard + appliance DR, p90 trigger"},
+    "leo_45_15_pxg_app90": {"battery": (45.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 45 kWh, price-aware with rating guard + appliance DR, p90 trigger"},
     "dr_system_paid": {"battery": None, "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "DR on system-peak evenings, all homes, offers of Rs 25-100 per event"},
     "leo_60_15_drsys_paid": {"battery": (60.0, 15.0), "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "LEO, 3 x 60 kWh + paid DR on system-peak evenings"},
     "leo_60_15_irt": {"battery": (60.0, 15.0), "dr": True, "planner": "irt", "label": "LEO, 3 x 60 kWh, Huang et al. reference-trajectory plan on IEX prices with rating protection"},
@@ -591,8 +598,14 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                 m_dr["pump_shift_kwh"] += 0.75 * len(eve) * DT_H
                 m_dr["pump_shift_hh"] += 1
         if cfg["dr"]:
-            resid = {p: fc[p]["p50"] - np.clip(plan[p], 0, None) for p in PHASES}
-            excess = sum(np.clip(resid[p] - rating_kw_phase, 0, None) for p in PHASES)
+            # DR trigger. Default: the p50 forecast after the battery plan above the rating, on the top 5% days.
+            # cfg dr_trigger_p90: the p90 forecast after the plan above 90% of the rating, on the top PEAK_DAY_PCT
+            # days (p50 underestimates the worst evenings, so with a battery the default almost never fired
+            # although the DT still overloaded).
+            trig = cfg.get("dr_trigger_p90")
+            q_, dr_lim = ("p90", 0.9 * rating_kw_phase) if trig else ("p50", rating_kw_phase)
+            resid = {p: fc[p][q_] - np.clip(plan[p], 0, None) for p in PHASES}
+            excess = sum(np.clip(resid[p] - dr_lim, 0, None) for p in PHASES)
             starts = [i for i in range(96 - DR_WINDOW_INTERVALS - REBOUND_INTERVALS)
                       if DR_SEARCH_IST[0] <= local_h[i] - 0.25 < DR_SEARCH_IST[1]]
             fc_peak = float(max(sum(fc[p]["p50"][i] for p in PHASES) for i in range(96) if 16.5 <= local_h[i] < 23.5))
@@ -601,7 +614,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
             if sys_mode:
                 fire = bool(starts) and str(d) in W["sys_dr_days16" if cfg.get("dr_sys_16") else "sys_dr_days"] and hp_d is not None
             else:
-                fire = bool(starts) and excess.max() > 0 and fc_peak >= W["dr_event_min_peak_kw"]
+                fire = bool(starts) and excess.max() > 0 and fc_peak >= (W["peak_day_kw"] if trig else W["dr_event_min_peak_kw"])
             if fire:
                 if sys_mode:   # the dearest 2 h of the evening, offered to every eligible home
                     w0 = max(starts, key=lambda i: sum(hp_d[int((local_h[j] - 0.25) % 24)] for j in range(i, i + DR_WINDOW_INTERVALS)))
@@ -643,7 +656,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                     if sys_mode:
                         target = float("inf")
                     else:
-                        target = float(np.clip(resid[p][win] - rating_kw_phase, 0, None).max()) - ac_kw_by_phase[p]
+                        target = float(np.clip(resid[p][win] - dr_lim, 0, None).max()) - ac_kw_by_phase[p]
                         if target <= 0:
                             continue
                         m_dr["target_kw"] += target
