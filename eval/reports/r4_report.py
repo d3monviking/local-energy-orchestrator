@@ -92,14 +92,15 @@ for reg in REG:
     for c in ("leo_60_15", "leo_60_15_px", "leo_60_15_irt", "leo_60_15_irt2"):
         if c not in prep(sid)[1]:
             continue
-        r = ev(sid, c, DEYE + LIFE10 + OM); cap = r["operator"]["capex"]; o = r["operator"]["opex"]; d = r["discom"]; x = r["reliability"]
+        sw_ = prep(sid)[0]; r = ev(sid, c, DEYE + LIFE10 + OM); cap = r["operator"]["capex"]; o = r["operator"]["opex"]; d = r["discom"]; x = r["reliability"]
         B = (cap["battery_packs"] + cap["inverters"] + cap["backup_circuit"]) * 1.12
         O = cap["sensors_and_gateways"] * 1.12 + cap["registration_setup"]
         op_opex = o["technician"] + o["cloud_connectivity"] + o["sms"] + O * 0.025
         backup = r["operator"]["revenue"]["backup_fees"]
         rebate = r["operator"]["payouts"]
-        defer = 174000 * (1 - (1 + r_) ** -x["dt_augmentation_deferral_years"]) if x["dt_augmentation_deferral_years"] else 0
-        ben = pv(d["power_purchase_saved"] + d["dfpo_penalty_avoided"] + d["dt_failures_avoided"], 0.05) + pv(backup) + defer
+        aug = BASE["discom"].get("dt_augmentation_rs_by_kva", {}).get(int(sw_["params"]["transformer_kva"]), BASE["discom"]["dt_augmentation_rs"])
+        defer = aug * (1 - (1 + r_) ** -x["dt_augmentation_deferral_years"]) if x["dt_augmentation_deferral_years"] else 0
+        ben = pv(d["power_purchase_saved"] + d["dfpo_penalty_avoided"], 0.05) + pv(backup) + max(pv(d["dt_failures_avoided"], 0.05), defer)   # failures avoided OR deferral, never both
         bes = lambda F: -B + ben - pv(B * 0.025, 0.05) - pv(F) - pv(rebate)
         F0 = (O + pv(op_opex, 0.05)) / pv(1); F5 = (O + pv(op_opex, 0.05) + 5e5) / pv(1)
         print(f"{reg:<6}{c:<15} BESCOM capex {B/1e5:5.2f} L, benefits {ben/1e5:5.2f} L, household rebate {rebate/1e3:4.0f}k/yr | "

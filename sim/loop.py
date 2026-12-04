@@ -550,7 +550,8 @@ def build_true_load(feeder, scenario: dict, weather_15min: pd.DataFrame, rng: np
         from world.households import pump_schedule
         ownership = pump_schedule(ownership, hh_cfg["pump"], scenario["sim"]["seed"] + 5)
     true_load = generate_true_load(feeder.household, ownership, weather_15min, rng,
-                                   base_load_frac=tuple(hh_cfg.get("base_load_frac", (0.10, 0.20))), parts=parts)
+                                   base_load_frac=tuple(hh_cfg.get("base_load_frac", (0.10, 0.20))), parts=parts,
+                                   ev=(hh_cfg["ev"]["kw"], hh_cfg["ev"]["hours"]) if hh_cfg.get("ev") else None)
     unrec = float(hh_cfg.get("unrecorded_load_frac", 0.0))
     if unrec > 0:
         # Unrecorded load is on the feeder (so it heats the transformer and shows on

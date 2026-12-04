@@ -279,7 +279,8 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     # Optional (discom.count_deferral): credit the deferred augmentation instead of the
     # failures avoided, whichever is larger - never both (they are alternative baselines).
     # PV of pushing a capex of dt_augmentation_rs out by deferral_years.
-    deferral_pv = d["dt_augmentation_rs"] * (1 - (1 + r_) ** -deferral_years) if deferral_years else 0.0
+    aug_rs = d.get("dt_augmentation_rs_by_kva", {}).get(int(round(A["neighbourhood"]["transformer_kva"])), d["dt_augmentation_rs"])
+    deferral_pv = aug_rs * (1 - (1 + r_) ** -deferral_years) if deferral_years else 0.0
     dt_swap = 0.0
     if d.get("count_deferral") and deferral_pv > pv(discom["dt_failures_avoided"], eb):
         dt_swap = deferral_pv - pv(discom["dt_failures_avoided"], eb)

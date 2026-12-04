@@ -146,6 +146,7 @@ def generate_true_load(
     rng: np.random.Generator,
     base_load_frac: tuple[float, float] = (0.10, 0.20),
     parts: dict | None = None,
+    ev: tuple[float, float] | None = None,
 ) -> pd.DataFrame:
     """15-minute true load in kW for every household over the weather
     series' time range. Returns a wide DataFrame indexed by `ts`, one
@@ -230,11 +231,17 @@ def generate_true_load(
         on = ((hour_ist >= start) & (hour_ist < start + 1.0)).astype(float)
         total_kw = total_kw + _flag("has_washer") * APPLIANCE_RATING_KW["washer"] * on
         shift_kw = shift_kw + _flag("has_washer") * APPLIANCE_RATING_KW["washer"] * on
-    if _flag("has_ev") is not None:       # one ~1 h evening charge at 3.3 kW
+    if _flag("has_ev") is not None:       # one evening charge: default ~1 h at 3.3 kW; `ev` = (kW, hours) overrides
         start = rng.uniform(19.0, 22.0, size=(n_h, 1))
-        on = ((hour_ist >= start) & (hour_ist < start + 1.0)).astype(float)
-        total_kw = total_kw + _flag("has_ev") * APPLIANCE_RATING_KW["ev"] * on
-        shift_kw = shift_kw + _flag("has_ev") * APPLIANCE_RATING_KW["ev"] * on
+        if ev:   # e.g. a home e-scooter charger: lower power, longer, may run past midnight
+            ev_kw, ev_h = ev
+            dur = np.full((n_h, 1), float(ev_h))
+            on = _overlap(hour_ist, start, dur) + _overlap(hour_ist, start - 24.0, dur)
+        else:    # unchanged default (existing worlds reproduce exactly)
+            ev_kw = APPLIANCE_RATING_KW["ev"]
+            on = ((hour_ist >= start) & (hour_ist < start + 1.0)).astype(float)
+        total_kw = total_kw + _flag("has_ev") * ev_kw * on
+        shift_kw = shift_kw + _flag("has_ev") * ev_kw * on
     if _flag("has_irrigation") is not None:   # ~5 h daytime run: 3.7 kW x 4.9 h = 18 kWh/day
         start = rng.uniform(6.0, 10.0, size=(n_h, 1))
         on = ((hour_ist >= start) & (hour_ist < start + 4.9)).astype(float)

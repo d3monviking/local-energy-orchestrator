@@ -106,8 +106,16 @@ discom:
   # must augment it. If LEO holds the average evening peak inside the
   # rating, augmentation is deferred until load growth uses up the margin.
   # Counted INSTEAD of failures avoided, never as well.
-  count_deferral: false               # true: credit deferred augmentation (PV) instead of failures avoided when larger; off until dt_augmentation_rs is verified
+  count_deferral: true                # credit deferred augmentation instead of failures avoided when larger (never both); costs now from BESCOM SR (owner's research 2026-12-04)
   dt_augmentation_rs: 174000          # owner's research 2026-12-04: BESCOM SoR cost data, complete 63 kVA (5-star) DT system Rs 1.45-1.74 L; 100/160 kVA and net-of-salvage upgrade cost not found, so this is a lower bound (was Rs 5.05 L, unverified)
+  # Net upgrade cost by the DT's present rating (BESCOM SR, 11 kV/433 V Al-wound BEE 5-star incl. taxes/F&I; owner's research
+  # 2026-12-04, docs/sources.md). The released healthy unit is redeployed, so the cost is the price difference to the next
+  # standard rating (BESCOM has no 160 kVA: 100 -> 250) + structure change + erection labour Rs 5,361, + 4% overheads
+  # (2% transport, 2% contingency). Overrides dt_augmentation_rs when the rating is listed.
+  dt_augmentation_rs_by_kva:
+    25: 84000      # -> 63 kVA: (1,79,782 - 1,04,390 + 5,361) x 1.04; same pole structure
+    63: 45900      # -> 100 kVA: (2,18,592 - 1,79,782 + 5,361) x 1.04; same pole structure (25/63/100 kVA)
+    100: 372000    # -> 250 kVA: (5,30,910 - 2,18,592 + 39,937 structure (100/300 kVA, Rs 33,723-46,150 mid) + 5,361) x 1.04
   load_growth_pct_per_year: 3         # verify: BESCOM LT domestic load growth
   dt_failure_repair_hours: 24          # BESCOM to KERC (Tariff Order 2023, APR FY22, arch/70511683892826.pdf): buffer stock of 7,560 DTs kept 'to replace failed transformers within 24 hours, both in urban and rural areas' (was 48, unverified)
   value_of_lost_load_rs_per_kwh: 40   # verify: used for the societal outage value only

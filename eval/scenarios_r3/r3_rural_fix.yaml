@@ -1,4 +1,4 @@
-# generated from scenario_rural_calibrated_r3.yaml: BESCOM acts on LEO's escalations (one +2.5% DT tap step; phases rebalanced by sanctioned load)
+# generated from the region scenario: BESCOM acts on LEO's escalations by rebalancing phases (KERC SoP: 7 days, no network work); no tap change (63/100 kVA DTs have none)
 neighbourhood:
   name: 'Rural variant (calibrated): same street grid and weather, village appliance
     mix, 63 kVA DT'
@@ -97,5 +97,5 @@ smart_dr:
   - 10
   - 15
 bescom_fixes:
-  tap_pu: 0.025
+  tap_pu: 0.0   # IS 1180: DTs up to 100 kVA generally have no taps (owner research 2026-12-04); rebalancing only
   rebalance_phases: true
