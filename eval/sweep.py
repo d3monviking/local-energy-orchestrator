@@ -92,6 +92,15 @@ DR_SEARCH_IST = (17.0, 21.0)  # window may start anywhere in this range
 DR_EVENT_MIN_PEAK_KW = 140.0
 MONTHLY_OFFER_CAP, MIN_DAYS_BETWEEN_OFFERS = 4, 3  # cloud/dr_engine/selection.py
 HOLDOUT_FRAC = 0.10
+# Appliance-based DR response (configs with dr_appliance): the persona decides WHETHER a home accepts
+# (sim/personas.py); WHAT it cuts follows the appliances running in the window (world/households.py
+# parts). Shiftable loads (pump, washer, EV charging) are run after the window in full; cooling (AC,
+# cooler) is turned down by a share; the rest (lights, fans, TV, fridge, business) barely moves.
+APP_COOL_CUT = {"price_sensitive": 0.6, "already_flexible": 0.6, "comfort_first": 0.3,
+                "non_responsive": 0.3, "small_business": 0.0}   # 0.6: IGC Tata Power AC trial, 60-69% appliance cut; the others ASSUMPTION
+APP_COMFORT_HOT_C = 30.0      # ASSUMPTION: a comfort-first home keeps its AC on above this window temperature
+APP_OTHER_CUT = 0.05          # ASSUMPTION: lights/TV switched off by an engaged home, ~5% of the rest
+APP_REBOUND = {"shift": 1.0, "cool": 0.2, "other": 0.0}   # shifted loads run later in full; cooling rebound 20% (smart_dr.rebound_frac)
 
 from eval.thermal import LOSS_RATIO, N_EXP, TO_RISE_R, aging_step
 
@@ -138,6 +147,16 @@ CONFIGS = {
     "dr_system": {"battery": None, "dr": True, "dr_system": True, "label": "LEO software + DR on system-peak evenings, all homes offered"},
     "leo_60_15_drsys": {"battery": (60.0, 15.0), "dr": True, "dr_system": True, "label": "LEO, 3 x 60 kWh + DR on system-peak evenings"},
     "dr_system16": {"battery": None, "dr": True, "dr_system": True, "dr_sys_16": True, "label": "DR on the 16 dearest evenings a year (pilot-sized), all homes offered"},
+    # Appliance-based DR (dr_appliance): the cut follows what each home has running (APP_* above).
+    "dr_only_app": {"battery": None, "dr": True, "dr_appliance": True, "label": "LEO software + appliance-based DR on transformer-stress days"},
+    "dr_system16_app": {"battery": None, "dr": True, "dr_system": True, "dr_sys_16": True, "dr_appliance": True, "label": "Appliance-based DR on the 16 dearest evenings a year, all homes offered"},
+    "dr_system_app": {"battery": None, "dr": True, "dr_system": True, "dr_appliance": True, "label": "Appliance-based DR on system-peak evenings, all homes offered"},
+    "leo_60_15_app": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "label": "LEO, 3 x 60 kWh + appliance-based DR"},
+    "leo_45_15_app": {"battery": (45.0, 15.0), "dr": True, "dr_appliance": True, "label": "LEO, 3 x 45 kWh + appliance-based DR"},
+    "leo_30_15_app": {"battery": (30.0, 15.0), "dr": True, "dr_appliance": True, "label": "LEO, 3 x 30 kWh + appliance-based DR"},
+    "leo_45_15_nodr": {"battery": (45.0, 15.0), "dr": False, "label": "LEO, 3 x 45 kWh, no DR"},
+    "leo_60_15_nodr": {"battery": (60.0, 15.0), "dr": False, "label": "LEO, 3 x 60 kWh, no DR"},
+    "leo_45_15_pxg_app": {"battery": (45.0, 15.0), "dr": True, "dr_appliance": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 45 kWh, price-aware with rating guard + appliance DR"},
     "dr_system_paid": {"battery": None, "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "DR on system-peak evenings, all homes, offers of Rs 25-100 per event"},
     "leo_60_15_drsys_paid": {"battery": (60.0, 15.0), "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "LEO, 3 x 60 kWh + paid DR on system-peak evenings"},
     "leo_60_15_irt": {"battery": (60.0, 15.0), "dr": True, "planner": "irt", "label": "LEO, 3 x 60 kWh, Huang et al. reference-trajectory plan on IEX prices with rating protection"},
@@ -279,7 +298,8 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
     feeder = build_feeder(scenario)
     weather = to_15min(fetch_scenario_weather(scenario))
     rng = np.random.default_rng(scenario["sim"]["seed"])
-    true_load, true_pv, net_load, truth = build_true_load(feeder, scenario, weather, rng, return_truth=True)
+    parts: dict = {}
+    true_load, true_pv, net_load, truth = build_true_load(feeder, scenario, weather, rng, return_truth=True, parts=parts)
 
     hh = feeder.household.copy().reset_index(drop=True)
     truth = truth.set_index("household_id")
@@ -374,6 +394,7 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
     W.update(dict(
         scenario=scenario, feeder=feeder, weather=weather.set_index("ts"), hh=hh,
         true_load=true_load[hh["id"]], net_load=net_load[hh["bus_id"]], true_pv=true_pv,
+        flex_cool=parts["cooling"][hh["id"]], flex_shift=parts["shiftable"][hh["id"]],
         weeks=weeks, outages=outages, shedding=load_shedding_days(scenario, weeks),
         forecasts=forecasts, bandit=bandit, engagement=engagement,
         backup=backup_registry(feeder, scenario), dr_event_min_peak_kw=dr_event_min_peak_kw, peak_day_kw=peak_day_kw,
@@ -421,6 +442,11 @@ def run_task(task: tuple[str, int]) -> list[dict]:
     bandit = copy.deepcopy(W["bandit"])
 
     net = build_pandapower_net(feeder, nb["transformer_kva"], nb["nominal_v_ln"])
+    # BESCOM acting on LEO's escalation "persistent evening undervoltage": one off-circuit tap step on the
+    # DT (IS 1180: +/-5% in 2.5% steps) raises the LV voltage all day (scenario bescom_fixes.tap_pu).
+    tap = float(W["scenario"].get("bescom_fixes", {}).get("tap_pu", 0.0))
+    if tap:
+        net.ext_grid.at[net.ext_grid.index[0], "vm_pu"] = float(net.ext_grid["vm_pu"].iloc[0]) + tap
     root = get_bus_index(net, feeder.root)
     load_idx = net.asymmetric_load.reset_index().set_index("name").loc[hh["id"], "index"].to_numpy()
     hh_bus_idx = np.array([get_bus_index(net, b) for b in hh["bus_id"]])
@@ -476,6 +502,10 @@ def run_task(task: tuple[str, int]) -> list[dict]:
         hour_bucket = (((day_ts - pd.Timedelta(minutes=15)) + IST).hour).to_numpy()
         base = W["net_load"].reindex(day_ts).to_numpy()
         gross = W["true_load"].reindex(day_ts).to_numpy()
+        app_mode = bool(cfg.get("dr_appliance"))
+        if app_mode:
+            f_cool = W["flex_cool"].reindex(day_ts).fillna(0).to_numpy(dtype=float)
+            f_shift = W["flex_shift"].reindex(day_ts).fillna(0).to_numpy(dtype=float)
         ambient = W["weather"]["temperature_c"].reindex(day_ts).ffill().bfill().to_numpy()
         fc = W["forecasts"][d]
 
@@ -649,6 +679,18 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                         resp = respond_to_offer(hh["persona"].iat[i], choice["level"], window_baseline_kw=window_kw,
                                                 window_hours=2.0, window_start_local_hour=local_h[w0] - 0.25,
                                                 mean_temperature_c=temp, days_since_last_offer=30.0, rng=rng)
+                        if app_mode and resp.accepted:
+                            # What this home actually has running in the window decides the cut.
+                            ld = np.clip(base[win, i], 0, None)
+                            sh = np.minimum(f_shift[win, i], ld)
+                            persona = hh["persona"].iat[i]
+                            cf = 0.0 if (persona == "comfort_first" and temp >= APP_COMFORT_HOT_C) else APP_COOL_CUT.get(persona, 0.0)
+                            co = np.minimum(cf * f_cool[win, i], ld - sh)
+                            ot = APP_OTHER_CUT * np.clip(ld - sh - f_cool[win, i], 0, None)
+                            app_cut = sh + co + ot
+                            app_e = {k: float(v.sum() * DT_H) for k, v in (("shift", sh), ("cool", co), ("other", ot))}
+                            resp = type(resp)(accepted=True, verified_kwh=float(app_cut.sum() * DT_H))
+                            m_dr["app_kwh"] = {k: m_dr.get("app_kwh", {}).get(k, 0.0) + v for k, v in app_e.items()}
                         bandit.update(choice["x"], resp.verified_kwh)
                         last_offer.setdefault(hid, []).append(d)
                         record_response(engagement[hid], choice["level"], resp)
@@ -665,10 +707,15 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                             m_dr["incentive_rs"] += choice["level"]  # flat offer, paid once verified
                             red_kw = resp.verified_kwh / 2.0
                             m_dr["reduction_kw"] += red_kw
-                            dr_red[win, i] += red_kw
                             rb = slice(w0 + DR_WINDOW_INTERVALS, w0 + DR_WINDOW_INTERVALS + REBOUND_INTERVALS)
-                            dr_red[rb, i] -= REBOUND_FRACTION * resp.verified_kwh / (REBOUND_INTERVALS * DT_H)
-                            m_dr["rebound_kwh"] += REBOUND_FRACTION * resp.verified_kwh
+                            if app_mode:
+                                dr_red[win, i] += app_cut
+                                reb = sum(APP_REBOUND[k] * v for k, v in app_e.items())
+                            else:
+                                dr_red[win, i] += red_kw
+                                reb = REBOUND_FRACTION * resp.verified_kwh
+                            dr_red[rb, i] -= reb / (REBOUND_INTERVALS * DT_H)
+                            m_dr["rebound_kwh"] += reb
 
         # ---- Closed loop over the day.
         m = {k: 0.0 for k in ("overload_kvah", "overload_hours", "aging_hours", "loss_kwh", "energy_served_kwh",

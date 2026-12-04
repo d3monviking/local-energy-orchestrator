@@ -473,6 +473,16 @@ def build_feeder(
 
     household_df = build_household_registry(attachments, scenario["households"]["shares"], rng)
     load_by_bus = dict(zip(household_df["bus_id"], household_df["sanctioned_load_kw"]))
+    # BESCOM acting on LEO's escalation "persistent phase imbalance" (scenario bescom_fixes.rebalance_phases):
+    # linemen re-connect homes so the phases carry similar load. Greedy by sanctioned load, largest first
+    # (an upper bound on what a rebalancing visit achieves). After every random draw: the rest of the
+    # world is unchanged.
+    if scenario.get("bescom_fixes", {}).get("rebalance_phases"):
+        tot = {p: 0.0 for p in PHASES}
+        for bus, kw in sorted(load_by_bus.items(), key=lambda kv: -kv[1]):
+            ph = min(PHASES, key=lambda q: tot[q])
+            phase_of[bus] = ph
+            tot[ph] += kw
     conductor_type = classify_conductors(tree, root, load_by_bus)
 
     neighbourhood = scenario["neighbourhood"]

@@ -183,7 +183,8 @@ The file is the Hukeri rural co-operative's schedule, but the ToD table is the c
 - Illustration: hybrid inverter Rs 75,000 for a household system; proposed central assistance 40% of eligible battery + inverter cost, capped Rs 10,000/kWh and Rs 30,000/household. Says pilot only on feeders with a measured evening peak.
 - No Rs/kWh price for second-life packs.
 
-### AEEE/CEEW-type roadmap (`arch/Roadmap-for-Demand-Flexibility-in-India.pdf`) - pilots
+### AEEE whitepaper, roadmap for demand flexibility in India (2021) (`arch/Roadmap-for-Demand-Flexibility-in-India.pdf`) - pilots
+- TPDDL BDR rewards: one-time enrolment bonus plus a reward for shedding >10% of baseline; the amounts are blank in the PDF text. TPDDL programme page: rewards are gift vouchers or a lucky draw, declared after the events. BYPL C&I pilot: Rs 1/kWh. Average shed 470 kW per event (2,044 enrolled), against a 2,000+ MW company peak.
 - TPDDL BDR (residential, Delhi, 2021, 11 weeks, 16 events): 2,044 enrolled; **48% participated per event on average**; **average shed 0.5 kW per participating consumer** (max 0.75 kW); rebate-based, opt-in.
 - TPDDL annual audit FY25-26 (`arch/Annual_Energy_Accounting...pdf`): BDR 150,000+ customers, "cumulative load curtailment of 360 MW"; zero overloaded feeders.
 - TPDDL automated DR (162 consumers, sanctioned load 100 kVA+): 17 events, shed potential 12 MW, observed max 7.2 MVA. Consumers saw utility control as interference (Tata Power Mumbai pilot).

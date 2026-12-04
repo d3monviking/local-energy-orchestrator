@@ -145,10 +145,16 @@ def generate_true_load(
     weather_15min: pd.DataFrame,
     rng: np.random.Generator,
     base_load_frac: tuple[float, float] = (0.10, 0.20),
+    parts: dict | None = None,
 ) -> pd.DataFrame:
     """15-minute true load in kW for every household over the weather
     series' time range. Returns a wide DataFrame indexed by `ts`, one
     column per household id.
+
+    `parts`: if a dict is given, it is filled with the flexible appliance loads (same draws, same
+    noise, so they are exactly inside the total): "cooling" (AC + cooler: can be turned down) and
+    "shiftable" (pump, washer, EV: can be run later), each a DataFrame like the return value. Used
+    by appliance-based DR (eval/sweep.py). No extra random draws, so the world is unchanged.
     """
     ts = weather_15min["ts"]
     n_t = len(weather_15min)
@@ -207,6 +213,7 @@ def generate_true_load(
     business_kw = is_business * sanctioned_kw * 0.30 * business_hours
 
     total_kw = base_kw + fridge_kw + ac_kw + cooler_kw + pump_kw + business_kw
+    shift_kw = pump_kw + 0.0
 
     # Extra appliances (calibrated scenarios only). Each owner gets a fixed
     # daily habit, drawn once. All schedules are ASSUMPTIONS (docs/sources.md).
@@ -222,16 +229,23 @@ def generate_true_load(
         start = np.where(evening, rng.uniform(18.0, 21.0, size=(n_h, 1)), rng.uniform(7.0, 10.0, size=(n_h, 1)))
         on = ((hour_ist >= start) & (hour_ist < start + 1.0)).astype(float)
         total_kw = total_kw + _flag("has_washer") * APPLIANCE_RATING_KW["washer"] * on
+        shift_kw = shift_kw + _flag("has_washer") * APPLIANCE_RATING_KW["washer"] * on
     if _flag("has_ev") is not None:       # one ~1 h evening charge at 3.3 kW
         start = rng.uniform(19.0, 22.0, size=(n_h, 1))
         on = ((hour_ist >= start) & (hour_ist < start + 1.0)).astype(float)
         total_kw = total_kw + _flag("has_ev") * APPLIANCE_RATING_KW["ev"] * on
+        shift_kw = shift_kw + _flag("has_ev") * APPLIANCE_RATING_KW["ev"] * on
     if _flag("has_irrigation") is not None:   # ~5 h daytime run: 3.7 kW x 4.9 h = 18 kWh/day
         start = rng.uniform(6.0, 10.0, size=(n_h, 1))
         on = ((hour_ist >= start) & (hour_ist < start + 4.9)).astype(float)
         total_kw = total_kw + _flag("has_irrigation") * APPLIANCE_RATING_KW["irrigation"] * on
     noise = rng.normal(1.0, 0.05, size=(n_h, n_t))
     total_kw = np.clip(total_kw * noise, 0.03, None)  # small standby floor, never negative
+    if parts is not None:
+        cols, idx = household_df["id"].to_numpy(), ts.to_numpy()
+        for name, arr in (("cooling", ac_kw + cooler_kw), ("shiftable", shift_kw)):
+            arr = np.broadcast_to(arr, (n_h, n_t)) * noise
+            parts[name] = pd.DataFrame(np.minimum(arr, total_kw).T.astype(np.float32), index=idx, columns=cols).rename_axis("ts")
 
     return pd.DataFrame(total_kw.T, index=ts.to_numpy(), columns=household_df["id"].to_numpy()).rename_axis("ts")
 
