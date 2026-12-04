@@ -87,3 +87,30 @@ Same conclusions.
   AC-heavy CEEW futures, on DTs that are actually overloaded.
 - The escalation path has real value of its own: phase rebalancing on escalation halves failures in
   rural and peri-urban. This is the software-only part of the story.
+
+## G. Small village: 25 kVA, 40 homes (`r3_village25`)
+
+Owner's research: 25 kVA domestic DTs serve 25-50 homes; 8 kW hybrid inverter about Rs 1,20,750.
+Unrecorded load re-fitted to 0.11 so the baseline fails like the rural world (6.73%/yr; at the rural
+0.171, 40 homes on 25 kVA fail ~108%/yr: fewer homes, less diversity). Battery scaled with the rating
+(3 x 24 kWh, 6 kW per phase; and 3 x 16 kWh), one 8 kW inverter per phase.
+
+| design | failures %/yr | overload h | overload kVAh | op NPV @ BESCOM max |
+|---|---|---|---|---|
+| no LEO | 6.73 | 1,754 | - | - |
+| DR only, p90 trigger | 6.63 | 1,755 | 3,946 | -2.71 L |
+| 16 kWh plain | 1.90 | 2,289 | 723 | -3.64 L |
+| 24 kWh plain | 2.47 | 2,634 | 2,323 | -2.53 L |
+| 24 kWh price-aware | 9.12 | 2,367 | 5,160 | -0.88 L |
+| 24 kWh price-aware + rating guard | 1.99 | 3,106 | 1,078 | -2.32 L |
+| same + appliance DR | 1.99 | 3,099 | 1,073 | -2.31 L |
+
+- No design pays. Revenue per kWh of battery is about the same as rural (Rs ~1,580 vs ~1,760/kWh-yr),
+  so the gap is cost: the inverter is Rs ~5,000 per kWh of storage here against ~2,600 on 63 kVA,
+  and the DT it defers costs only Rs 84k to upgrade (25 -> 63 kVA). Fixed sensors/gateway/technician
+  are a smaller part.
+- Price-aware dispatch without the guard makes failures worse than no LEO (9.1% vs 6.7%): on an
+  8 kW/phase DT, 6 kW of charging at cheap hours lands on the rating. The guard is required here.
+- Overload hours rise with every battery design (more, shallower overloads) while overload kVAh and
+  failures fall: the battery charges into a DT that has little headroom at any hour. Not yet examined
+  by hour; candidate fix: cap charging at the rating headroom.

@@ -164,6 +164,12 @@ CONFIGS = {
     "leo_30_15_app90": {"battery": (30.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "label": "LEO, 3 x 30 kWh + appliance DR, p90 trigger"},
     "leo_60_15_pxg_app90": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 60 kWh, price-aware with rating guard + appliance DR, p90 trigger"},
     "leo_45_15_pxg_app90": {"battery": (45.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 45 kWh, price-aware with rating guard + appliance DR, p90 trigger"},
+    # Small village (25 kVA, ~8 kW per phase): battery scaled with the rating (60 kWh / 15 kW on 63 kVA -> 24 kWh / 6 kW).
+    "leo_24_6": {"battery": (24.0, 6.0), "dr": True, "label": "LEO, 3 x 24 kWh, 6 kW inverters"},
+    "leo_16_6": {"battery": (16.0, 6.0), "dr": True, "label": "LEO, 3 x 16 kWh, 6 kW inverters"},
+    "leo_24_6_px": {"battery": (24.0, 6.0), "dr": True, "price_k": PRICE_K, "label": "LEO, 3 x 24 kWh, 6 kW, price-aware"},
+    "leo_24_6_pxg": {"battery": (24.0, 6.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 24 kWh, 6 kW, price-aware, rating guard"},
+    "leo_24_6_pxg_app90": {"battery": (24.0, 6.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 24 kWh, 6 kW, rating guard + appliance DR, p90 trigger"},
     "dr_system_paid": {"battery": None, "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "DR on system-peak evenings, all homes, offers of Rs 25-100 per event"},
     "leo_60_15_drsys_paid": {"battery": (60.0, 15.0), "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "LEO, 3 x 60 kWh + paid DR on system-peak evenings"},
     "leo_60_15_irt": {"battery": (60.0, 15.0), "dr": True, "planner": "irt", "label": "LEO, 3 x 60 kWh, Huang et al. reference-trajectory plan on IEX prices with rating protection"},

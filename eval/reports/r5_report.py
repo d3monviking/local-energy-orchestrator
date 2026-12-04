@@ -22,8 +22,8 @@ def app_split(sid, c):
     return out
 
 
-def line(sid, c, extra=""):
-    r, dmax, opm, x, hh, ph = row(sid, c)
+def line(sid, c, extra="", mods=None):
+    r, dmax, opm, x, hh, ph = row(sid, c) if mods is None else row(sid, c, mods)
     Xn = X_needed(opm, ph["verified_peak_kw"])
     return (f"{c:<20} fail {x['dt_failure_rate_pct_base']:5.2f}->{x['dt_failure_rate_pct']:5.2f} | over h {x['overload_hours']:5.0f} "
             f"(base {x['overload_hours_base']:5.0f}) | over kVAh {x.get('overload_kvah', 0):6.0f} | lowV h/home {x['undervoltage_customer_hours']/hh:4.0f} "
@@ -84,3 +84,12 @@ if ex(sid):
     for c in ("dr_only_app", "dr_system_app", "leo_60_15", "leo_60_15_px", "leo_60_15_pxg"):
         if has(sid, c):
             print("  " + line(sid, c))
+
+print("\n## G. Small village: 25 kVA, 40 homes, 8 kW hybrid inverter at Rs 1,20,750 (one per phase)")
+sid = "r3_village25"
+VIL = STD + [("capex", "inverter_rs_per_unit", 120750), ("capex", "inverter_unit_max_kw", 8)]
+if ex(sid):
+    for c in ("dr_only_app90", "leo_16_6", "leo_24_6", "leo_24_6_px", "leo_24_6_pxg", "leo_24_6_pxg_app90"):
+        if has(sid, c):
+            alt = at_max(sid, c, STD)[2]
+            print("  " + line(sid, c, f" | at the 15 kW inverter price {L(alt)} L", mods=VIL))
