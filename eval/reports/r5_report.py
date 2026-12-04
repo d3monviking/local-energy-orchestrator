@@ -49,7 +49,8 @@ for reg in REG:
     sid = f"r3_{reg}_irt"
     print(f"-- {reg}")
     for c in ("leo_60_15_nodr", "leo_60_15", "leo_60_15_app", "leo_45_15_nodr", "leo_45_15_app", "leo_30_15_app",
-              "leo_60_15_px", "leo_60_15_pxg", "leo_45_15_pxg_app"):
+              "leo_60_15_px", "leo_60_15_pxg", "leo_45_15_pxg_app", "dr_only_app90", "leo_60_15_app90", "leo_45_15_app90",
+              "leo_30_15_app90", "leo_60_15_pxg_app90", "leo_45_15_pxg_app90"):
         if has(sid, c):
             print("  " + line(sid, c))
 
