@@ -137,6 +137,7 @@ CONFIGS = {
     "leo_90_15_pxg85": {"battery": (90.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": 0.85, "label": "LEO, 3 x 90 kWh, price-aware, guard at 85% of rating"},
     "dr_system": {"battery": None, "dr": True, "dr_system": True, "label": "LEO software + DR on system-peak evenings, all homes offered"},
     "leo_60_15_drsys": {"battery": (60.0, 15.0), "dr": True, "dr_system": True, "label": "LEO, 3 x 60 kWh + DR on system-peak evenings"},
+    "dr_system16": {"battery": None, "dr": True, "dr_system": True, "dr_sys_16": True, "label": "DR on the 16 dearest evenings a year (pilot-sized), all homes offered"},
     "dr_system_paid": {"battery": None, "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "DR on system-peak evenings, all homes, offers of Rs 25-100 per event"},
     "leo_60_15_drsys_paid": {"battery": (60.0, 15.0), "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "LEO, 3 x 60 kWh + paid DR on system-peak evenings"},
     "leo_60_15_irt": {"battery": (60.0, 15.0), "dr": True, "planner": "irt", "label": "LEO, 3 x 60 kWh, Huang et al. reference-trajectory plan on IEX prices with rating protection"},
@@ -352,6 +353,10 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
     eve_px = {d: float(np.mean(prices[d][18:22])) for d in prices}
     px_cut = float(np.percentile(list(eve_px.values()), 90)) if eve_px else float("inf")
     sys_dr_days = {d for d in eve_px if pd.Timestamp(d).month in (3, 4) or eve_px[d] >= px_cut}
+    # Pilot-sized programme (config dr_sys_per_year): only the N dearest evenings a year (Tata
+    # Power-DDL BDR: 16 events in 11 weeks), scaled to the sampled days.
+    n16 = max(1, round(16 * len(eve_px) / 365))
+    sys_dr_days16 = set(sorted(eve_px, key=lambda d: -eve_px[d])[:n16])
 
     # Automated-DR enrolment: its own rng so the world is unchanged.
     sd = scenario.get("smart_dr", {})
@@ -372,7 +377,7 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
         weeks=weeks, outages=outages, shedding=load_shedding_days(scenario, weeks),
         forecasts=forecasts, bandit=bandit, engagement=engagement,
         backup=backup_registry(feeder, scenario), dr_event_min_peak_kw=dr_event_min_peak_kw, peak_day_kw=peak_day_kw,
-        scenario_path=scenario_path, prices=prices, pump_sched=pump_sched, sys_dr_days=sys_dr_days,
+        scenario_path=scenario_path, prices=prices, pump_sched=pump_sched, sys_dr_days=sys_dr_days, sys_dr_days16=sys_dr_days16,
     ))
     print(f"world built in {time.perf_counter()-t0:.0f}s: {len(weeks)} week(s), "
           f"{len(W['shedding'])} load-shedding day(s), {len(W['backup'])} backup premises", flush=True)
@@ -564,7 +569,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
             sys_mode = bool(cfg.get("dr_system"))
             hp_d = W["prices"].get(str(d))
             if sys_mode:
-                fire = bool(starts) and str(d) in W["sys_dr_days"] and hp_d is not None
+                fire = bool(starts) and str(d) in W["sys_dr_days16" if cfg.get("dr_sys_16") else "sys_dr_days"] and hp_d is not None
             else:
                 fire = bool(starts) and excess.max() > 0 and fc_peak >= W["dr_event_min_peak_kw"]
             if fire:

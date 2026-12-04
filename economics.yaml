@@ -15,6 +15,7 @@ neighbourhood:
 
 operator:
   # Share of realised revenue paid out to households (Architecture §12.2).
+  stream2_basis: solar_contribution   # owner's decision 2026-12-04: households are rebated for the rooftop solar the battery absorbed, not all discharge ('discharge' = old rule)
   alpha: 0.20                         # design choice: a deal exists up to ~29% for the recommended design (eval/economics.py max_alpha_for_deal); DR incentives are paid first regardless
 
 operating_model:
@@ -140,6 +141,7 @@ kerc:
   # The sweep measures import on the DT's 11 kV side, so DT and LT losses are already
   # in it; only the losses upstream of the DT are added here.
   transmission_loss_pct: 2.816        # KPTCL approved FY2026-27 (KPTCL Tariff Order 2025, Table 5.3: 2.866 / 2.816 / 2.766 for FY26-28); owner's research, via the reproductions in the ESCOM and HRECS tariff orders, primary not opened
+  loss_basis: marginal                # losses go as I^2: evening savings grossed up at 2x the average loss fraction ('average' = old rule)
   distribution_loss_upstream_pct: 2.76 # BESCOM HT (11 kV) wheeling loss approved in the KERC Combined ESCOM Tariff Order 2025, s. 6.10; owner's research via ClimeQuant tracker, primary not opened. DT and LT losses are in the power flow
   benefit_escalation_pct: 5           # KERC reg. 6-7: energy and demand savings escalate 5% a year
   # KERC reg. 9(a): avoided cost for the TRC/RIM tests = weighted average of the highest

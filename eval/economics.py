@@ -170,10 +170,10 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     }
     revenue_total = sum(revenue.values())
     stream1 = phys["absorbed_export_kwh"] * (t["feed_in_tariff_rs_per_kwh"] + t["retail_rs_per_kwh"]) / 2.0
-    # Stream 2: rebate on discharge. basis 'discharge' (default): all discharge; 'solar_contribution':
-    # only up to the rooftop export the battery absorbed (homes are rebated for what they put in).
+    # Stream 2: rebate on discharge. basis 'solar_contribution' (default, owner's decision 2026-12-04): only up to
+    # the rooftop export the battery absorbed (homes are rebated for what they put in); 'discharge': all discharge.
     s2_kwh = (min(discharge_kwh, float(phys["absorbed_export_kwh"]))
-              if A["operator"].get("stream2_basis", "discharge") == "solar_contribution" else discharge_kwh)
+              if A["operator"].get("stream2_basis", "solar_contribution") == "solar_contribution" else discharge_kwh)
     stream2 = s2_kwh * t["retail_rs_per_kwh"]
     # DR payments are contractual and paid first; alpha x revenue caps the
     # total, and Streams 1-2 share whatever the DR payments leave of it.
@@ -223,12 +223,24 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     payback = (capex_total - grant) / net_cash if net_cash > 0 else None
 
     # ---- DISCOM (vs baseline)
+    # Upstream losses (KERC DF/DSM Regs 2026, Ch. II gross-up). Import is measured at the DT's 11 kV
+    # side, so only losses above it are added. Losses go as I^2, so a kW changed at the evening peak
+    # changes losses by twice the average loss fraction (d(kI^2)/dI = 2kI); kerc.loss_basis
+    # 'marginal' (default) applies that to the evening window and the average to other hours,
+    # 'average' applies the average everywhere.
+    kc = A.get("kerc", {})
+    tl = kc.get("transmission_loss_pct", 0) / 100.0
+    dl = kc.get("distribution_loss_upstream_pct", 0) / 100.0
+    gross_up = 1.0 / ((1 - tl) * (1 - dl))
+    gross_up_eve = 1.0 / ((1 - 2 * tl) * (1 - 2 * dl)) if kc.get("loss_basis", "marginal") == "marginal" else gross_up
     if "import_cost_eve" in phys and "import_cost_eve" in base:
         # Each simulated day priced at that day's IEX day-ahead prices.
-        d_purchase = (eps * (phys["import_cost_eve"] - base["import_cost_eve"])
-                      + phys["import_cost_oth"] - base["import_cost_oth"])            # + = costs more
+        d_purchase = (gross_up_eve * eps * (phys["import_cost_eve"] - base["import_cost_eve"])
+                      + gross_up * (phys["import_cost_oth"] - base["import_cost_oth"]))   # + = costs more, at the bus bar
     else:
-        d_purchase = float((phys["import_h"] - base["import_h"]) @ purchase_h)      # + = costs more
+        pk_ = np.zeros(24, bool); pk_[slice(*A["tariffs"]["peak_hours_ist"])] = True
+        dh = (phys["import_h"] - base["import_h"]) * purchase_h
+        d_purchase = float(gross_up_eve * dh[pk_].sum() + gross_up * dh[~pk_].sum())
     dr_net_kwh = (phys["dr_verified_kwh"] - phys["dr_rebound_kwh"] + phys["dr_ac_curtail_kwh"]
                   - phys["dr_precool_kwh"] - phys["dr_ac_rebound_kwh"])  # pump shifts move energy, don't remove it
     failures_base = base["aging_hours"] / d["dt_normal_life_hours"]
@@ -248,15 +260,10 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     # deferral is reported as a metric, not added (it is the alternative
     # baseline, never both).
     dt_line = {"dt_failures_avoided": (failures_base - failures) * d["dt_replacement_rs"]}
-    # KERC DF/DSM Regulations 2026, Ch. II: savings are grossed up for the
-    # losses between the point of saving and the point of purchase. Import is
-    # measured at the DT's 11 kV side, so only upstream losses are added.
-    kc = A.get("kerc", {})
-    gross_up = 1.0 / ((1 - kc.get("transmission_loss_pct", 0) / 100.0)
-                      * (1 - kc.get("distribution_loss_upstream_pct", 0) / 100.0))
+    # (Upstream-loss gross-up: see the power-purchase block above.)
     eb = kc.get("benefit_escalation_pct", 0) / 100.0
     discom = {
-        "power_purchase_saved": -d_purchase * gross_up,
+        "power_purchase_saved": -d_purchase,
         "dfpo_penalty_avoided": verified_kw * A["dfpo"]["penalty_rs_per_kw_year"],
         **dt_line,
         "paid_to_operator_capacity": -revenue["dfpo_capacity"],
@@ -289,13 +296,13 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     if ac is not None and "import_cost_oth" in phys and "import_cost_oth" in base:
         pk = slice(*A["tariffs"]["peak_hours_ist"])
         eve_cut = float(base["import_h"][pk].sum() - phys["import_h"][pk].sum())
-        trc_purchase = gross_up * (eve_cut * ac + base["import_cost_oth"] - phys["import_cost_oth"])
+        trc_purchase = gross_up_eve * eve_cut * ac + gross_up * (base["import_cost_oth"] - phys["import_cost_oth"])
     trc_iex = pv(discom["power_purchase_saved"] + discom["dt_failures_avoided"], eb) + dt_swap
     trc_stack = pv(trc_purchase + discom["dt_failures_avoided"], eb) + dt_swap
     trc_val = kc.get("trc_valuation", "stack")
     trc_benefits, trc_alt = (trc_iex, trc_stack) if trc_val == "iex" else (trc_stack, trc_iex)
     trc_costs = -asset_pv + pv(opex_total, eo)
-    kerc_tests = {"gross_up": gross_up, "trc_benefits_pv": trc_benefits, "trc_costs_pv": trc_costs,
+    kerc_tests = {"gross_up": gross_up, "gross_up_eve": gross_up_eve, "trc_benefits_pv": trc_benefits, "trc_costs_pv": trc_costs,
                   "trc_npv": trc_benefits - trc_costs,
                   "trc_bc_ratio": trc_benefits / trc_costs if trc_costs > 0 else None,
                   "avoided_cost_rs_per_kwh": ac,
@@ -591,7 +598,7 @@ if __name__ == "__main__":
         print(f"  max household share for a deal: {o.get('max_alpha_for_deal')}")
         kt = r["kerc_tests"]
         print(f"  KERC TRC test: benefits {_fmt(kt['trc_benefits_pv'])}, costs {_fmt(kt['trc_costs_pv'])}, NPV {_fmt(kt['trc_npv'])} "
-              f"(loss gross-up x{kt['gross_up']:.3f}); DISCOM NPV {_fmt(r['discom']['npv'])}")
+              f"(loss gross-up x{kt['gross_up']:.3f}, evening x{kt['gross_up_eve']:.3f}); DISCOM NPV {_fmt(r['discom']['npv'])}")
         print(f"  system NPV (operator + DISCOM, payments cancel): {_fmt(r['system_npv'])}; worth doing if (one at a time): "
               + ", ".join(f"{k} {'>=' if k in ('dfpo_penalty_rs_per_kw_year','peak_purchase_rs_per_kwh') else '<='} {round(v,1)}"
                           for k, v in r["system_thresholds"].items() if v is not None))
