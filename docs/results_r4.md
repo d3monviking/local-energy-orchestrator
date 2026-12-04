@@ -129,3 +129,16 @@ Live, the controller follows the plan (hybrid policy). The `irt2` variant adds R
 | Urban | Price-aware | 15.7 L | 27.3 L | +2.19 L | -2.81 L (Rs 25/home/month) |
 
 With the Stream 2 rebate kept on all discharge (Rs 54-64k/yr), only price-aware leaves BESCOM ahead. A +5 L operator costs BESCOM about Rs 18-25 per home per month over its savings.
+
+## 7. Benchmark for X: what Karnataka pays for grid batteries today
+
+- **KPTCL standalone 2-hour BESS tender, Feb-Apr 2025:** 350 MW / 700 MWh awarded at Rs 2.49-2.54 L/MW-month, about **Rs 3,000/kW-yr** (press reports; award letters not opened). The utility also keeps the dispatch (arbitrage) value.
+- **Other states, 2025-26:** 2-hour tenders cleared between Rs 1.48 L (IEEFA-JMK lowest) and Rs 2.38 L/MW-month (MSEDCL 2026), about Rs 1,800-2,900/kW-yr.
+
+Distributed LEO with price-aware dispatch needs Rs 2,000 (DFPO) + X = Rs 3,750-4,650/kW-yr of verified peak cut to reach +5 L. That comes *on top of* passing all of BESCOM's local savings to the operator: energy, failures, deferral and upstream losses. A grid battery costs BESCOM about Rs 3,000/kW-yr and returns its arbitrage. So on capacity alone, BESCOM's rational buy is the grid battery. A per-DT battery has to be justified by what a grid battery cannot do (local overload, low voltage, failures), and those benefits are already counted inside the max fee.
+
+## 8. Not yet counted (candidates, not applied)
+
+- **Marginal upstream losses.** Losses go as I^2, so at the peak a kW saved avoids about twice the *average* loss %. The gross-up uses averages (2.8% + 2.8%). Using marginal losses on evening savings would add about 5% to power purchase saved, roughly Rs 0.5-0.9 L NPV. This is physics, not a price, but the owner has not yet approved it.
+- **Energy Storage Obligation** (MoP order of July 2022: 1% in FY24 rising to 4% in FY30, energy basis). It is not known whether DT-level storage charged from rooftop solar counts, and one report says the obligation was dropped in the 2024 revision. Needs primary reading.
+- **DT energy accounting.** BEE regulations require DT-level energy audit, and LEO's sensors are a DT meter. The value is an avoided RDSS DT meter (small) plus any billing recovered from unrecorded load (8-15% of DT energy in our fit; not all of it is theft). No source.
