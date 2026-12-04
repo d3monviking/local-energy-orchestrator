@@ -115,16 +115,18 @@ def plan_day(
     efficiency: float,
     price_shift_kw: np.ndarray | None = None,
     limit_kw: float | None = None,
+    charge_limit_kw: float | None = None,
 ) -> np.ndarray:
     """Day-ahead plan for one phase: 96 setpoints, + discharge / - charge,
-    the sign convention used everywhere in LEO. Assumes the block is
+    the sign convention used everywhere in LEO. charge_limit_kw caps charging
+    at the rating headroom even without the discharge-side guard. Assumes the block is
     refilled to soc_max at midday and spent down to soc_min by night."""
     setpoints = np.zeros(len(forecast_kw))
     ch = in_window(local_hour, CHARGE_WINDOW_IST)
     dis = in_window(local_hour, DISCHARGE_WINDOW_IST)
     charge_kwh = max(0.0, (soc_max - soc0) * capacity_kwh / efficiency)
     sh = (lambda m: None) if price_shift_kw is None else (lambda m: price_shift_kw[m])
-    setpoints[ch] = -price_fill(forecast_kw[ch], sh(ch), charge_kwh, power_kw, limit_kw)
+    setpoints[ch] = -price_fill(forecast_kw[ch], sh(ch), charge_kwh, power_kw, limit_kw if limit_kw is not None else charge_limit_kw)
     deliverable_kwh = (soc_max - soc_min) * capacity_kwh * efficiency
     setpoints[dis] = price_shave(forecast_kw[dis], sh(dis), deliverable_kwh, power_kw, limit_kw)
     return setpoints

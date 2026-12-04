@@ -49,7 +49,7 @@ for reg in REG:
     sid = f"r3_{reg}_irt"
     print(f"-- {reg}")
     for c in ("leo_60_15_nodr", "leo_60_15", "leo_60_15_app", "leo_45_15_nodr", "leo_45_15_app", "leo_30_15_app",
-              "leo_60_15_px", "leo_60_15_pxg", "leo_45_15_pxg_app", "dr_only_app90", "leo_60_15_app90", "leo_45_15_app90",
+              "leo_60_15_cc", "leo_60_15_px", "leo_60_15_px_cc", "leo_60_15_pxg", "leo_60_15_pxg_cc", "leo_45_15_pxg_app", "dr_only_app90", "leo_60_15_app90", "leo_45_15_app90",
               "leo_30_15_app90", "leo_60_15_pxg_app90", "leo_45_15_pxg_app90"):
         if has(sid, c):
             print("  " + line(sid, c))
@@ -89,7 +89,7 @@ print("\n## G. Small village: 25 kVA, 40 homes, 8 kW hybrid inverter at Rs 1,20,
 sid = "r3_village25"
 VIL = STD + [("capex", "inverter_rs_per_unit", 120750), ("capex", "inverter_unit_max_kw", 8)]
 if ex(sid):
-    for c in ("dr_only_app90", "leo_16_6", "leo_24_6", "leo_24_6_px", "leo_24_6_pxg", "leo_24_6_pxg_app90"):
+    for c in ("dr_only_app90", "leo_16_6", "leo_16_6_cc", "leo_24_6", "leo_24_6_cc", "leo_24_6_px", "leo_24_6_px_cc", "leo_24_6_pxg", "leo_24_6_pxg_cc", "leo_24_6_pxg_app90"):
         if has(sid, c):
             alt = at_max(sid, c, STD)[2]
             print("  " + line(sid, c, f" | at the 15 kW inverter price {L(alt)} L", mods=VIL))

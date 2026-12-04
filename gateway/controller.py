@@ -167,6 +167,7 @@ def live_decision(
     params: PolicyParams = PolicyParams(),
     price_shift_kw: Optional[np.ndarray] = None,
     limit_kw: Optional[float] = None,
+    charge_limit_kw: Optional[float] = None,
 ) -> tuple[Decision, float]:
     """One block's setpoint for interval i, and the updated forecast bias.
 
@@ -177,6 +178,10 @@ def live_decision(
        left of the window (planner_shave.live_setpoint), with the floor
        raised to the reserve in Pre-outage.
     4. A far-end overvoltage forces extra charging to absorb the export.
+
+    5. charge_limit_kw (the phase's rating): charging never lifts the measured
+       phase load above it, whatever rule asked for the charge (plan, reserve
+       top-up); absorbing a far-end export is exempt (the phase is exporting).
 
     `load_kw` is the busbar CT reading; None (a dropped uplink) falls back
     to the bias-corrected forecast and leaves the bias unchanged.
@@ -196,6 +201,8 @@ def live_decision(
                                     policy=policy, params=params)
         if far_end_v_pu > 1 + v_limit_pu and soc < block.soc_max:
             sp, rule = min(sp, -max_ch), "overvoltage"
+    if charge_limit_kw is not None and sp < 0 and rule != "overvoltage":
+        sp = max(sp, -max(0.0, charge_limit_kw - measured))
     sp = float(np.clip(sp, -max_ch, max_dis))
     new_bias = measured - float(forecast_p50_kw[i]) if load_kw is not None else bias_kw
     mode = "pre_outage" if pre_outage else "normal"

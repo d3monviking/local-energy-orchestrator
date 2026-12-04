@@ -114,3 +114,22 @@ Unrecorded load re-fitted to 0.11 so the baseline fails like the rural world (6.
 - Overload hours rise with every battery design (more, shallower overloads) while overload kVAh and
   failures fall: the battery charges into a DT that has little headroom at any hour. Not yet examined
   by hour; candidate fix: cap charging at the rating headroom.
+
+### Charging cap (`charge_cap`: charging never lifts a phase above its rating, plan and live)
+
+| case | design | failures %/yr | overload kVAh | op NPV, no cap -> cap |
+|---|---|---|---|---|
+| rural 63 kVA | 60 kWh plain | 1.00 -> 0.96 | 315 -> 159 | 3.46 -> 3.33 L |
+| rural 63 kVA | 60 kWh price-aware | 2.14 -> 1.67 | 10,570 -> 4,812 | 8.58 -> 7.96 L |
+| rural 63 kVA | 60 kWh rating guard | 1.24 -> 1.21 | 2,770 -> 2,519 | 6.73 -> 6.63 L |
+| village 25 kVA | 24 kWh plain | 2.47 -> 1.82 | 2,323 -> 556 | -2.53 -> -3.39 L |
+| village 25 kVA | 16 kWh plain | 1.90 -> 1.77 | 723 -> 549 | -3.64 -> -3.74 L |
+| village 25 kVA | 24 kWh price-aware | 9.12 -> 3.34 | 5,160 -> 1,806 | -0.88 -> -2.22 L |
+| village 25 kVA | 24 kWh rating guard | 1.99 -> 1.98 | 1,078 -> 954 | -2.32 -> -2.44 L |
+
+The cap removes the charging overloads (price-aware on the village no longer makes failures worse
+than no LEO) at a cost of Rs 0.1-1.3 L, since cheap-hour charging is the money. It does not bring the
+overload *hours* down: those rise because, on days the battery cannot cover the whole excess, the
+shave flattens the peak into a plateau just above the rating (many shallow intervals instead of a
+few deep ones). Ageing and failures fall, so this is benign; hours over rating is the wrong measure
+for a battery-shaved DT, overload kVAh is the right one.

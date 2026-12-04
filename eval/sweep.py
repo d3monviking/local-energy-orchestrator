@@ -170,6 +170,14 @@ CONFIGS = {
     "leo_24_6_px": {"battery": (24.0, 6.0), "dr": True, "price_k": PRICE_K, "label": "LEO, 3 x 24 kWh, 6 kW, price-aware"},
     "leo_24_6_pxg": {"battery": (24.0, 6.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 24 kWh, 6 kW, price-aware, rating guard"},
     "leo_24_6_pxg_app90": {"battery": (24.0, 6.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "label": "LEO, 3 x 24 kWh, 6 kW, rating guard + appliance DR, p90 trigger"},
+    # charge_cap: charging held under the rating (plan + live), see gateway/controller.py live_decision.
+    "leo_24_6_cc": {"battery": (24.0, 6.0), "dr": True, "charge_cap": True, "label": "LEO, 3 x 24 kWh, 6 kW, charging capped at rating"},
+    "leo_16_6_cc": {"battery": (16.0, 6.0), "dr": True, "charge_cap": True, "label": "LEO, 3 x 16 kWh, 6 kW, charging capped at rating"},
+    "leo_24_6_px_cc": {"battery": (24.0, 6.0), "dr": True, "price_k": PRICE_K, "charge_cap": True, "label": "LEO, 3 x 24 kWh, 6 kW, price-aware, charging capped"},
+    "leo_24_6_pxg_cc": {"battery": (24.0, 6.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "charge_cap": True, "label": "LEO, 3 x 24 kWh, 6 kW, rating guard, charging capped"},
+    "leo_60_15_cc": {"battery": (60.0, 15.0), "dr": True, "charge_cap": True, "label": "LEO, 3 x 60 kWh, charging capped at rating"},
+    "leo_60_15_px_cc": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "charge_cap": True, "label": "LEO, 3 x 60 kWh, price-aware, charging capped"},
+    "leo_60_15_pxg_cc": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "charge_cap": True, "label": "LEO, 3 x 60 kWh, rating guard, charging capped"},
     "dr_system_paid": {"battery": None, "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "DR on system-peak evenings, all homes, offers of Rs 25-100 per event"},
     "leo_60_15_drsys_paid": {"battery": (60.0, 15.0), "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "LEO, 3 x 60 kWh + paid DR on system-peak evenings"},
     "leo_60_15_irt": {"battery": (60.0, 15.0), "dr": True, "planner": "irt", "label": "LEO, 3 x 60 kWh, Huang et al. reference-trajectory plan on IEX prices with rating protection"},
@@ -504,6 +512,8 @@ def run_task(task: tuple[str, int]) -> list[dict]:
         # loading is in kVA and the planner works in kW).
         rg = cfg.get("rating_guard")
         guard_kw = None if not rg else rating_kw_phase * (1.0 if rg is True else float(rg))
+        # charge_cap: charging never lifts a phase above its rating (plan and live), any design.
+        ccap_kw = rating_kw_phase if cfg.get("charge_cap") else None
         fc_eve_peak = max(sum(W["forecasts"][d][p]["p50"][i] for p in PHASES) for i in range(43, 72))
         # Rating guard: the planner itself protects the transformer, so prices apply every day.
         if cfg.get("price_k") and (cfg.get("rating_guard") or fc_eve_peak < W["peak_day_kw"]):
@@ -564,7 +574,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                                     rating_kw_phase, ref_soc=ref, peak_rs_per_kw=pw,
                                     peak_mask=(local_h > 16.5) & (local_h <= 23.5))[0]
         else:
-            plan = {p: plan_day(fc[p]["p50"], local_h, cap, power, soc[p], SOC_MIN, SOC_MAX, EFF, px_shift, guard_kw)
+            plan = {p: plan_day(fc[p]["p50"], local_h, cap, power, soc[p], SOC_MIN, SOC_MAX, EFF, px_shift, guard_kw, ccap_kw)
                     if battery else np.zeros(96) for p in PHASES}
         dr_red = np.zeros_like(base)
         m_dr = {"events": 0, "offers": 0, "accepted": 0, "holdout": 0, "verified_kwh": 0.0,
@@ -787,7 +797,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                         forecast_p50_kw=fc[p]["p50"], bias_kw=bias[p], local_hour=local_h,
                         pre_outage=pre_outage, reserve_soc=reserve_soc[p], plan_kw=plan[p],
                         policy="hybrid" if cfg.get("planner") == "irt" else SWEEP_POLICY,
-                        price_shift_kw=px_shift, limit_kw=guard_kw)
+                        price_shift_kw=px_shift, limit_kw=guard_kw, charge_limit_kw=ccap_kw)
                     sp = decision.setpoint_kw
                     # BMS (world side): clip to what the pack can deliver or absorb.
                     if sp > 0:
