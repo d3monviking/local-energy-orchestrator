@@ -101,7 +101,7 @@ def capex_breakdown(cfg: dict, n_backup: int, A: dict, n_smart: tuple = (0, 0)) 
     """Capital per DT. Cluster-shared items are divided by the cluster size."""
     c, om = A["capex"], A["operating_model"]
     items = {"sensors_and_gateways": c["sensors_concentrator_rs"] + 3 * c["busbar_ct_rs"] + c["edge_gateway_rs"]}
-    if cfg.get("smart"):
+    if cfg.get("smart") or cfg.get("smart_ac"):
         sdc = A.get("smart_dr", {})
         items["smart_relays_controllers"] = (n_smart[0] * sdc.get("pump_relay_rs", 0)
                                              + n_smart[1] * sdc.get("ac_controller_rs", 0))
@@ -149,6 +149,8 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     flex_kwh = float(phys["discharge_h"][evening].sum()) + max(0.0, dr_evening_kwh)
     sdc = A.get("smart_dr", {})
     n_pumps, n_acs = (phys.get("smart_pumps", 0), phys.get("smart_acs", 0)) if cfg.get("smart") else (0, 0)
+    if cfg.get("smart_ac") and not cfg.get("smart"):
+        n_acs = phys.get("smart_acs", 0)
     n_sun = phys.get("solar_shift_homes", 0) if cfg.get("solar_shift") else 0
     dr_paid = phys["dr_incentive_rs"] + phys["dr_ac_paid_rs"] + n_pumps * 12 * sdc.get("pump_fee_rs_per_month", 0)
 

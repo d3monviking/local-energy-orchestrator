@@ -47,7 +47,7 @@ import multiprocessing as mp
 import pickle
 import time
 import warnings
-from datetime import date as date_cls
+from datetime import date as date_cls, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -186,6 +186,14 @@ CONFIGS = {
     # evening is moved every day into the 2 h midday slot with the most forecast surplus (smart plug / timer).
     "leo_60_15_pxgd_sun": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
                            "solar_shift": True, "label": "LEO, pxgd + daily shift of flexible loads into the solar hours"},
+    "leo_60_15_pxgd_sun_ac": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
+                              "solar_shift": True, "smart_ac": True,
+                              "label": "LEO, pxgd + solar-hours shift + smart AC controllers on DR event days"},
+    # night_charge: on days the next night's IEX price (00-05:30 IST) is below the next midday's, the block charges in
+    # the cheapest night hours instead (it then starts the day full and the midday charge tops up only).
+    "leo_60_15_pxgd_sun_nc": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
+                              "solar_shift": True, "night_charge": True,
+                              "label": "LEO, pxgd + solar-hours shift + night charging when the night is cheaper"},
     "sun_only": {"battery": None, "dr": True, "solar_shift": True, "label": "Daily shift of flexible loads into the solar hours, no storage"},
     "leo_60_15_final2": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True, "charge_cap": True, "label": "LEO final v2: pxgd + charging capped + appliance DR (p90)"},
     "leo_60_15_final": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "charge_cap": True, "label": "LEO final: 3 x 60 kWh, price-aware, rating guard, charging capped, appliance DR (p90)"},
@@ -413,6 +421,8 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
 
     from eval.iex_prices import load as load_prices, latest_same_date
     prices = latest_same_date(load_prices(PRICE_FILE), {str(d) for w in weeks for d in w}) if PRICE_FILE.exists() else {}
+    # The next day's prices too (night_charge reads the coming night's); kept apart so `prices` stays the sampled days.
+    prices_next = latest_same_date(load_prices(PRICE_FILE), {str(d + timedelta(days=1)) for w in weeks for d in w}) if PRICE_FILE.exists() else {}
 
     bandit, engagement = pretrain_bandit(hh, np.random.default_rng(scenario["sim"]["seed"] + 2))
 
@@ -456,7 +466,7 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
         weeks=weeks, outages=outages, shedding=load_shedding_days(scenario, weeks),
         forecasts=forecasts, bandit=bandit, engagement=engagement,
         backup=backup_registry(feeder, scenario), dr_event_min_peak_kw=dr_event_min_peak_kw, peak_day_kw=peak_day_kw,
-        scenario_path=scenario_path, prices=prices, pump_sched=pump_sched, sys_dr_days=sys_dr_days, sys_dr_days16=sys_dr_days16,
+        scenario_path=scenario_path, prices=prices, prices_next=prices_next, pump_sched=pump_sched, sys_dr_days=sys_dr_days, sys_dr_days16=sys_dr_days16,
     ))
     print(f"world built in {time.perf_counter()-t0:.0f}s: {len(weeks)} week(s), "
           f"{len(W['shedding'])} load-shedding day(s), {len(W['backup'])} backup premises", flush=True)
@@ -626,6 +636,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                 "precool_kwh": 0.0, "ac_rebound_kwh": 0.0}
         sd = sc.get("smart_dr", {})
         smart = bool(cfg.get("smart"))
+        smart_ac = smart or bool(cfg.get("smart_ac"))   # smart_ac: AC controllers only (no pump relays)
         if smart:
             # Daily automated load shift: enrolled pumps skip their 18-19 IST
             # run; LEO schedules it in the midday hour with the most forecast
@@ -706,7 +717,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                 m_dr["events"] = 1
                 temp = float(ambient[win].mean())
                 ac_kw_by_phase = {p: 0.0 for p in PHASES}
-                if smart:
+                if smart_ac:
                     # Automated AC event: enrolled ACs cycle down for the window,
                     # pre-cool in the 2 h before, small rebound after.
                     m_dr["ac_events"] = 1
@@ -747,7 +758,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                         return (not past or (d - past[-1]).days >= MIN_DAYS_BETWEEN_OFFERS) and \
                             sum((d - x).days < 30 for x in past) < MONTHLY_OFFER_CAP
                     pool = [i for i in np.where(phase_mask[p])[0] if eligible(hh["id"].iat[i])
-                            and not (smart and hh["smart_ac"].iat[i])]
+                            and not (smart_ac and hh["smart_ac"].iat[i])]
                     rng.shuffle(pool)
                     n_hold = int(len(pool) * HOLDOUT_FRAC)
                     m_dr["holdout"] += n_hold
@@ -812,6 +823,24 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                             dr_red[rb, i] -= reb / (REBOUND_INTERVALS * DT_H)
                             m_dr["rebound_kwh"] += reb
 
+        # Night charging (cfg night_charge): the day's last intervals are 00:00-05:30 IST of the next date, whose DAM
+        # prices clear at 13:00 today, as do the next midday's. Charge there if the cheapest night hours beat midday.
+        night_kw = np.zeros(96)
+        if battery and cfg.get("night_charge"):
+            hp1 = W["prices_next"].get(str(d + timedelta(days=1)))
+            h0n = local_h - 0.25
+            night = np.where(h0n < 5.5)[0]
+            night = night[night > 48]
+            if hp1 is not None and len(night):
+                npx = np.array([hp1[int(h0n[j])] for j in night])
+                need_kwh = (SOC_MAX - SOC_MIN) * cap / EFF
+                k = int(np.ceil(need_kwh / (power * DT_H)))
+                cheapest = night[np.argsort(npx, kind="stable")[:k]]
+                # Like for like: the cheapest k quarter-hours of the night against the cheapest k of the next midday.
+                mid_px = np.sort(np.repeat(np.asarray(hp1[9:16], dtype=float), 4))[:k].mean()
+                if np.sort(npx)[:k].mean() < mid_px:
+                    night_kw[cheapest] = power
+                    m_dr["night_charge_day"] = 1
         # ---- Closed loop over the day.
         m = {k: 0.0 for k in ("overload_kvah", "overload_hours", "aging_hours", "loss_kwh", "energy_served_kwh",
                               "cust_min_under", "cust_min_over", "trip_cust_min", "outage_cust_min",
@@ -865,6 +894,8 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                         policy="hybrid" if cfg.get("planner") == "irt" else SWEEP_POLICY,
                         price_shift_kw=px_shift, limit_kw=guard_kw, charge_limit_kw=ccap_kw)
                     sp = decision.setpoint_kw
+                    if night_kw[i] > 0 and sp == 0:
+                        sp = -night_kw[i]
                     # BMS (world side): clip to what the pack can deliver or absorb.
                     if sp > 0:
                         sp = min(sp, (soc[p] - SOC_MIN) * cap * EFF / DT_H)

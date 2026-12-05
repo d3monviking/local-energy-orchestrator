@@ -426,3 +426,18 @@ pxgd, today's PV:
 - **Without the battery (`sun_only`)** the operator loses ₹1.8–2.5 L. The shift is an add-on, not a standalone design.
 - **Who gets paid for the shifted kWh.** At the maximum fee BESCOM can pay, operator NPV is the whole system surplus. So whether BESCOM pays the DFPO energy rate for the shifted kWh (`renewables.daily_shift_paid_as_dfpo_energy`, default false) moves money between the two, not the total. A daily habit sinks into the DFPO baseline, so the conservative default stands.
 - **To verify.** The 30% uptake. Also whether EV charging can really move to midday, since commuter EVs are away then.
+
+### J.4 Smart AC controllers and night charging on the current design (round 5g)
+
+Both are tested on top of `leo_60_15_pxgd_sun`. Operator NPV is at the highest fee BESCOM can pay, DFPO ₹2,000.
+
+| Region | pxgd_sun | + smart AC (`_ac`) | + night charging (`_nc`) |
+|---|---|---|---|
+| Rural | 7.56 L, 20.0%, failures 1.21% | no AC enrolled (4% own an AC): same | 7.65 L, 20.1%, 1.19% |
+| Peri | 7.52 L, 19.8%, 1.78% | 7.33 L, 19.5%, 1.78% | 7.65 L, 20.0%, 1.75% |
+| Urban | 4.33 L, 15.8%, 1.40% | 3.92 L, 15.2%, 1.42% | 4.77 L, 16.4%, 1.39% |
+
+- **Smart AC loses money.** Events fire about 22 evenings a year and cut only 162–275 kWh a year in total. The controllers cost ₹8–13k and are replaced every 5 years. The battery already covers the evening, so there is little left for the ACs to cut.
+- **Night charging adds a little.** The rule picks about 12% of days (10 of 84 sampled), when the coming night's cheapest hours beat the next midday's, mostly in December–January. It gains ₹0.1–0.4 L NPV.
+  - It is simulated in the sweep only (an override in the closed loop); the gateway controller does not have it yet.
+- **SMS DR in the final design makes no offers.** Events fire about 22 times a year in peri and urban, but the per-phase target inside the 2-hour window is always ≤0. The battery has already brought the p50 forecast under the rating. Households earn nothing from DR in this design.
