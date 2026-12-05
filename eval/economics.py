@@ -182,7 +182,9 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     # the rooftop export the battery absorbed (homes are rebated for what they put in); 'discharge': all discharge.
     s2_kwh = (min(discharge_kwh, float(phys["absorbed_export_kwh"]))
               if A["operator"].get("stream2_basis", "solar_contribution") == "solar_contribution" else discharge_kwh)
-    stream2 = s2_kwh * t["retail_rs_per_kwh"]
+    # Rate per absorbed kWh: operator.stream2_rate_rs_per_kwh, or retail if unset (the old rule).
+    s2_rate = A["operator"].get("stream2_rate_rs_per_kwh")
+    stream2 = s2_kwh * (t["retail_rs_per_kwh"] if s2_rate is None else s2_rate)
     # DR payments are contractual and paid first; alpha x revenue caps the
     # total, and Streams 1-2 share whatever the DR payments leave of it.
     claims = dr_paid + stream1 + stream2
