@@ -190,7 +190,8 @@ CONFIGS = {
                               "solar_shift": True, "smart_ac": True,
                               "label": "LEO, pxgd + solar-hours shift + smart AC controllers on DR event days"},
     # night_charge: on days the next night's IEX price (00-05:30 IST) is below the next midday's, the block charges in
-    # the cheapest night hours instead (it then starts the day full and the midday charge tops up only).
+    # the cheapest night hours instead (it then starts the day full and the midday charge tops up only). It leaves room
+    # for the forecast rooftop export of the phase and never lifts a phase above its rating (or guard) at night.
     "leo_60_15_pxgd_sun_nc": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
                               "solar_shift": True, "night_charge": True,
                               "label": "LEO, pxgd + solar-hours shift + night charging when the night is cheaper"},
@@ -825,7 +826,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
 
         # Night charging (cfg night_charge): the day's last intervals are 00:00-05:30 IST of the next date, whose DAM
         # prices clear at 13:00 today, as do the next midday's. Charge there if the cheapest night hours beat midday.
-        night_kw = np.zeros(96)
+        night_kw = {p: np.zeros(96) for p in PHASES}
         if battery and cfg.get("night_charge"):
             hp1 = W["prices_next"].get(str(d + timedelta(days=1)))
             h0n = local_h - 0.25
@@ -833,14 +834,20 @@ def run_task(task: tuple[str, int]) -> list[dict]:
             night = night[night > 48]
             if hp1 is not None and len(night):
                 npx = np.array([hp1[int(h0n[j])] for j in night])
-                need_kwh = (SOC_MAX - SOC_MIN) * cap / EFF
-                k = int(np.ceil(need_kwh / (power * DT_H)))
-                cheapest = night[np.argsort(npx, kind="stable")[:k]]
-                # Like for like: the cheapest k quarter-hours of the night against the cheapest k of the next midday.
-                mid_px = np.sort(np.repeat(np.asarray(hp1[9:16], dtype=float), 4))[:k].mean()
-                if np.sort(npx)[:k].mean() < mid_px:
-                    night_kw[cheapest] = power
-                    m_dr["night_charge_day"] = 1
+                order = night[np.argsort(npx, kind="stable")]
+                mid_all = np.sort(np.repeat(np.asarray(hp1[9:16], dtype=float), 4))
+                solar_iv = (h0n >= 9) & (h0n < 16)
+                for p in PHASES:
+                    # Leave room for the rooftop export the battery would take for free tomorrow midday (today's
+                    # p50 forecast as the estimate): only the rest is bought at night.
+                    free_kwh = float(np.minimum(np.clip(-fc[p]["p50"][solar_iv], 0, None), power).sum()) * DT_H
+                    need_kwh = max(0.0, (SOC_MAX - SOC_MIN) * cap / EFF - free_kwh)
+                    k = int(np.ceil(need_kwh / (power * DT_H)))
+                    # Like for like: the cheapest k quarter-hours of the night against the cheapest k of the next midday.
+                    if k and np.sort(npx)[:k].mean() < mid_all[:k].mean():
+                        night_kw[p][order[:k]] = power
+                        m_dr["night_charge_day"] = 1
+                        m_dr["night_charge_plan_kwh"] = m_dr.get("night_charge_plan_kwh", 0.0) + need_kwh
         # ---- Closed loop over the day.
         m = {k: 0.0 for k in ("overload_kvah", "overload_hours", "aging_hours", "loss_kwh", "energy_served_kwh",
                               "cust_min_under", "cust_min_over", "trip_cust_min", "outage_cust_min",
@@ -894,8 +901,10 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                         policy="hybrid" if cfg.get("planner") == "irt" else SWEEP_POLICY,
                         price_shift_kw=px_shift, limit_kw=guard_kw, charge_limit_kw=ccap_kw)
                     sp = decision.setpoint_kw
-                    if night_kw[i] > 0 and sp == 0:
-                        sp = -night_kw[i]
+                    if night_kw[p][i] > 0 and sp == 0:
+                        # Never lift the phase above its rating (or the guard) to charge at night.
+                        lim = guard_kw if guard_kw is not None else rating_kw_phase
+                        sp = -min(night_kw[p][i], max(0.0, lim - measured))
                     # BMS (world side): clip to what the pack can deliver or absorb.
                     if sp > 0:
                         sp = min(sp, (soc[p] - SOC_MIN) * cap * EFF / DT_H)

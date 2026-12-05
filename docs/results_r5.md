@@ -441,3 +441,62 @@ Both are tested on top of `leo_60_15_pxgd_sun`. Operator NPV is at the highest f
 - **Night charging adds a little.** The rule picks about 12% of days (10 of 84 sampled), when the coming night's cheapest hours beat the next midday's, mostly in December–January. It gains ₹0.1–0.4 L NPV.
   - It is simulated in the sweep only (an override in the closed loop); the gateway controller does not have it yet.
 - **SMS DR in the final design makes no offers.** Events fire about 22 times a year in peri and urban, but the per-phase target inside the 2-hour window is always ≤0. The battery has already brought the p50 forecast under the rating. Households earn nothing from DR in this design.
+
+### J.5 Final settings and night charging v2 (round 5h, 2026-12-06)
+
+Owner decisions: solar homes are paid ₹2 per absorbed rooftop kWh (`operator.stream2_rate_rs_per_kwh: 2.0`, below
+the ₹2.93 FiT). Smart plugs cost ₹1,050, the top of the researched ₹700–1,050 retail range for a 16 A plug alone
+(`smart_dr.pump_relay_rs`). Night charging stays.
+
+Night charging v2 (`leo_60_15_pxgd_sun_nc`) differs from J.4 in two ways:
+- It buys at night only what the forecast rooftop export of the phase will not fill at midday.
+- It never lifts a phase above its rating, or the guard, to charge.
+
+In J.4 rural overload rose from 2,432 to 3,397 kVAh because night charging landed on top of night pump load. In v2 it is 2,378.
+
+**Recommended final design: `leo_60_15_pxgd_sun_nc`.** Operator NPV is at the BESCOM max fee, DFPO ₹2,000. Today's ~1% rooftop solar:
+
+| Region | Failures (no LEO → LEO) | Op NPV | IRR | BESCOM keeps @12% / @14% | Paid to solar homes | Smart plugs |
+|---|---|---|---|---|---|---|
+| Rural | 7.46 → 1.17% | 7.74 L | 20.3% | 6.33 / 4.87 L | — | ₹6.3k |
+| Peri | 6.62 → 1.75% | 8.37 L | 21.0% | 6.95 / 5.48 L | ₹2.5k/yr (1 home) | ₹20.0k |
+| Urban | 2.58 → 1.39% | 8.08 L | 20.6% | 6.66 / 5.18 L | ₹8.2k/yr each (2 homes) | ₹22.1k |
+
+Without night charging (`pxgd_sun`): rural 7.64 L, 20.1%; peri 8.31 L, 20.9%; urban 7.95 L, 20.4%.
+
+- **How night charging works.**
+  - IEX day-ahead prices for the coming night and the next midday clear by about 13:00.
+  - If the cheapest night quarter-hours beat the cheapest midday ones, the battery charges between 00:00 and 05:30 IST.
+  - It follows the price alone, not a plant or a wind forecast. IEX is a national price.
+  - It fires on 10 of 84 sampled days, all in December–January, when night demand is low and the winter sun is weak. The gap is only ₹0.1–0.5/kWh (e.g. night ₹2.4 vs midday ₹2.7).
+  - BESCOM's purchase saving is ₹0.5–1.3k a year per DT.
+- **Rooftop credit.** In peri and urban the battery takes less of the solar homes' export at midday (urban 9,014 → 8,193 kWh/yr), so they are paid ₹0.4–1.6k a year less in total. At today's ~1% solar each phase's net load stays positive. Rooftop export is used on the phase by neighbours either way, so this moves the credit, not the solar. With more rooftop solar (pv20) the v2 headroom rule applies.
+- **Gateway.** Night charging is in the sweep only; the gateway controller does not have it yet.
+
+### J.6 DR against the pilots
+
+| | Pilot | LEO, Bengaluru |
+|---|---|---|
+| TPDDL BDR (Delhi summer, 2,044 homes) | 48% take part per event; 0.5 kW per participating home; 470 kW per event | ~26% of offers accepted; ~0.3 kWh over 2 h per accepting home (~0.15 kW) |
+| IGC smart switch (Tata Power) | AC use −60–69%, 16–23% overridden; reward size had no effect | Same cut and override; ₹25–100 offers add 110–140 kWh/yr for ₹40–60k/yr |
+
+- **The behaviour matches the pilots. The gap is the climate.** The Delhi pilots cut summer evening AC load. Bengaluru evenings are mostly below 26 °C, so AC duty there is close to zero.
+- **What was tested:**
+  - event days from the DT's peaks, the system peak and the 16 dearest evenings;
+  - a flat cut and an appliance-based cut;
+  - the p90 trigger, paid offers and smart AC;
+  - an AC-heavy area and an e-scooter area.
+- **What it is worth:**
+  - With the battery in place, DR has nothing left to cut: events make zero offers.
+  - The daily solar-hours shift (J.3, ~₹6 per kWh moved) is where load shifting pays, and it is in the final design.
+  - The battery's flexibility is already counted as DFPO capacity.
+- **Not modelled:** a morning (06–09 ToD peak) geyser shift, since only 6–7% of homes own a geyser.
+
+### J.7 Possible opportunity: align with BESCOM-area plants (not built)
+
+- **Pavagada solar park:** ~2,050 MW in Tumakuru, inside BESCOM's area.
+- **Wind:** plants in Chitradurga, Gadag and Davanagere.
+- **What the profiles would add:** Open-Meteo irradiance and 100 m wind at the plant coordinates would let the renewables report show how far LEO's charging tracks these plants rather than the IEX price.
+- **Scale:** 10,000 DTs × ~180 kWh/day ≈ 1.8 GWh/day, about 16% of Pavagada's ~11 GWh/day.
+- **Expected effect on the plan:** probably small. IEX midday is already cheapest on 94% of days, even in the windy monsoon.
+- **Verify first:** whether SLDC/REMC publish day-ahead wind and solar forecasts LEO could use.

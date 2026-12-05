@@ -17,7 +17,7 @@ operator:
   # Share of realised revenue paid out to households (Architecture §12.2).
   stream1: false                      # 2026-12-05: Stream 1 off; Stream 2 on the solar contribution pays absorbed rooftop kWh once, at retail
   stream2_basis: solar_contribution   # owner's decision 2026-12-04: households are rebated for the rooftop solar the battery absorbed, not all discharge ('discharge' = old rule)
-  stream2_rate_rs_per_kwh: null       # Rs per absorbed kWh paid to solar homes; null = retail (8). Owner deciding on 2 (2026-12-05)
+  stream2_rate_rs_per_kwh: 2.0        # Rs per absorbed rooftop kWh paid to solar homes; owner decision 2026-12-06 (null = retail 8). Below the 2.93 FiT
   alpha: 0.20                         # design choice: a deal exists up to ~29% for the recommended design (eval/economics.py max_alpha_for_deal); DR incentives are paid first regardless
 
 operating_model:
@@ -138,7 +138,7 @@ renewables:
 smart_dr:
   # Enrolment shares, AC curtailment and the per-event payment are in
   # scenario.yaml (they drive the simulation); costs are here.
-  pump_relay_rs: 2090                 # research: smart AC remote + 16A smart plug bundle ~Rs 2,090 (a 0.75 kW pump draws ~3.3 A)
+  pump_relay_rs: 1050                 # research (Dec 2026 retail): 16 A Wi-Fi smart plug alone Rs 700-1,050; upper end used. Also the solar-shift plug (pump, washer, EV)
   ac_controller_rs: 999               # research: Wi-Fi IR blaster Rs 799-999, controls a non-smart AC
   pump_fee_rs_per_month: 100          # verify: paid to each enrolled pump household for letting LEO schedule it
   device_life_years: 5                # verify
