@@ -89,7 +89,8 @@ def true_ac_output_kw(
         dni_extra=dni_extra.to_numpy(),
         model="perez",
     )
-    poa_global = np.clip(np.asarray(poa["poa_global"]), 0, None)
+    # Perez returns NaN when the sun is on the horizon with zero irradiance: no light, 0 W (sim/loop.py also fills 0).
+    poa_global = np.clip(np.nan_to_num(np.asarray(poa["poa_global"], dtype=float), nan=0.0), 0, None)
 
     cell_temp = pvlib.temperature.faiman(
         poa_global, weather_15min["temperature_c"].to_numpy(), weather_15min["wind_speed_ms"].to_numpy(),

@@ -195,6 +195,28 @@ CONFIGS = {
     "leo_60_15_pxgd_sun_nc": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
                               "solar_shift": True, "night_charge": True,
                               "label": "LEO, pxgd + solar-hours shift + night charging when the night is cheaper"},
+    # Hot-climate tests (round 5i): smart AC on top of night charging, and a half-size battery with and without it
+    # (does AC curtailment replace battery kWh where evenings carry AC load?).
+    "leo_60_15_pxgd_sun_nc_ac": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
+                                 "solar_shift": True, "night_charge": True, "smart_ac": True,
+                                 "label": "LEO final (pxgd + solar shift + night charging) + smart AC controllers"},
+    "leo_30_15_pxgd_sun_nc": {"battery": (30.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
+                              "solar_shift": True, "night_charge": True, "label": "LEO final design, 3 x 30 kWh"},
+    "leo_30_15_pxgd_sun_nc_ac": {"battery": (30.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
+                                 "solar_shift": True, "night_charge": True, "smart_ac": True,
+                                 "label": "LEO final design, 3 x 30 kWh + smart AC controllers"},
+    "leo_60_15_pxgd_sun_nc_gy": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
+                                 "solar_shift": True, "night_charge": True, "geyser_shift": True,
+                                 "label": "LEO final design + storage geysers heated in the midday slot"},
+    # p90 trigger (fires with a battery when the p90 forecast after the plan tops 90% of the rating, top-20% days).
+    "leo_60_15_pxgd_sun_nc_acp90": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
+                                    "solar_shift": True, "night_charge": True, "smart_ac": True, "dr_trigger_p90": True,
+                                    "label": "LEO final design + smart AC, p90 DR trigger"},
+    "leo_30_15_pxgd_sun_nc_acp90": {"battery": (30.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
+                                    "solar_shift": True, "night_charge": True, "smart_ac": True, "dr_trigger_p90": True,
+                                    "label": "LEO final design, 3 x 30 kWh + smart AC, p90 DR trigger"},
+    "smart_only_p90": {"battery": None, "dr": True, "smart": True, "dr_trigger_p90": True,
+                       "label": "LEO software + automated DR (pumps, ACs), p90 trigger, no storage"},
     "sun_only": {"battery": None, "dr": True, "solar_shift": True, "label": "Daily shift of flexible loads into the solar hours, no storage"},
     "leo_60_15_final2": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True, "charge_cap": True, "label": "LEO final v2: pxgd + charging capped + appliance DR (p90)"},
     "leo_60_15_final": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "charge_cap": True, "label": "LEO final: 3 x 60 kWh, price-aware, rating guard, charging capped, appliance DR (p90)"},
@@ -286,6 +308,11 @@ def record_response(a: dict, level: float, resp) -> None:
 
 SUN_EVENING_IST = (17.0, 23.0)   # shiftable load starting in these hours is moved
 SUN_SLOT_INTERVALS = 8           # into one 2-hour midday slot
+# geyser_shift: an enrolled storage geyser heats in the midday slot for the next morning instead of 05:30-09:00 IST.
+GEYSER_MORNING_IST = (5.5, 9.0)
+GEYSER_STANDING_LOSS_KWH = 0.8   # ASSUMPTION (verify vs BEE standing-loss rating, 15-25 L tank): extra heat for ~18 h of storage
+GEYSER_OVERRIDE_PROB = 0.10      # ASSUMPTION: water not hot enough, reheated in the morning anyway
+GEYSER_HEADROOM = 0.9            # share of the phase rating the slot may reach with moved geysers (p90 forecast)
 
 
 def solar_shift_enrolled(own: pd.DataFrame, sd: dict, seed: int) -> np.ndarray:
@@ -295,6 +322,12 @@ def solar_shift_enrolled(own: pd.DataFrame, sd: dict, seed: int) -> np.ndarray:
         if k in own.columns:
             has |= own[k].fillna(False).to_numpy(bool)
     return has & (np.random.default_rng(seed + 4).random(len(own)) < sd.get("solar_shift_share", 0.0))
+
+
+def geyser_shift_enrolled(own: pd.DataFrame, sd: dict, seed: int) -> np.ndarray:
+    """Geyser owners that took a smart plug for the midday heating shift (solar_shift_share). Own rng."""
+    has = own["has_geyser"].fillna(False).to_numpy(bool) if "has_geyser" in own.columns else np.zeros(len(own), bool)
+    return has & (np.random.default_rng(seed + 5).random(len(own)) < sd.get("solar_shift_share", 0.0))
 
 
 def smart_enrolment(scenario: dict | None = None) -> tuple[int, int]:
@@ -312,14 +345,15 @@ def smart_enrolment(scenario: dict | None = None) -> tuple[int, int]:
     return int(pump.sum()), int(ac.sum())
 
 
-def solar_shift_count(scenario: dict | None = None) -> int:
-    """Homes enrolled in the daily solar-hours shift (same draw as build_world)."""
+def solar_shift_count(scenario: dict | None = None, geyser: bool = False) -> int:
+    """Smart plugs for the daily solar-hours shift (same draws as build_world); with geyser, plus one per enrolled geyser."""
     from world.households import assign_ownership_and_truth
     scenario = scenario or load_scenario()
     feeder = build_feeder(scenario)
     _, _, own = assign_ownership_and_truth(feeder.household, scenario["households"]["shares"],
                                            np.random.default_rng(scenario["sim"]["seed"]))
-    return int(solar_shift_enrolled(own.reset_index(drop=True), scenario.get("smart_dr", {}), scenario["sim"]["seed"]).sum())
+    own, sd, seed = own.reset_index(drop=True), scenario.get("smart_dr", {}), scenario["sim"]["seed"]
+    return int(solar_shift_enrolled(own, sd, seed).sum()) + (int(geyser_shift_enrolled(own, sd, seed).sum()) if geyser else 0)
 
 
 def pretrain_bandit(hh: pd.DataFrame, rng: np.random.Generator) -> tuple[LinUCB, dict]:
@@ -416,6 +450,9 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
                     for p in PHASES
                 }
         print(f"  forecast fold {fold}: {len(fweeks)} week(s), {time.perf_counter()-tf:.0f}s", flush=True)
+    bad = sorted(str(d) for d, v in forecasts.items() if any(np.isnan(v[p][q]).any() for p in v for q in v[p]))
+    if bad:   # a NaN interval silently disables the DR trigger and the plan's comparisons (2026-12-06: sunrise PV NaN)
+        raise ValueError(f"NaN in forecasts for {bad[:5]}{'...' if len(bad) > 5 else ''}: delete those days from {cache}")
     if not skip_forecasts:
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_bytes(pickle.dumps({**cached, **forecasts}))
@@ -454,6 +491,7 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
     hh["smart_pump"] = has_pump & (erng.random(len(hh)) < sd.get("pump_relay_share", 0.0))
     hh["smart_ac"] = has_ac & (erng.random(len(hh)) < sd.get("ac_controller_share", 0.0))
     hh["solar_shift"] = solar_shift_enrolled(truth.reindex(hh["id"]), sd, scenario["sim"]["seed"])
+    hh["geyser_shift"] = geyser_shift_enrolled(truth.reindex(hh["id"]), sd, scenario["sim"]["seed"])
     pump_sched = None
     if "pump_pm_start" in truth.columns:   # per-home evening run: (kW, start IST, hours)
         t = truth.reindex(hh["id"])
@@ -463,7 +501,7 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
     W.update(dict(
         scenario=scenario, feeder=feeder, weather=weather.set_index("ts"), hh=hh,
         true_load=true_load[hh["id"]], net_load=net_load[hh["bus_id"]], true_pv=true_pv,
-        flex_cool=parts["cooling"][hh["id"]], flex_shift=parts["shiftable"][hh["id"]],
+        flex_cool=parts["cooling"][hh["id"]], flex_shift=parts["shiftable"][hh["id"]], flex_geyser=parts["geyser"][hh["id"]],
         weeks=weeks, outages=outages, shedding=load_shedding_days(scenario, weeks),
         forecasts=forecasts, bandit=bandit, engagement=engagement,
         backup=backup_registry(feeder, scenario), dr_event_min_peak_kw=dr_event_min_peak_kw, peak_day_kw=peak_day_kw,
@@ -670,6 +708,9 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                 m_dr["pump_shift_kwh"] += 0.75 * len(eve) * DT_H
                 m_dr["pump_shift_hh"] += 1
         m_dr["solar_shift_kwh"], m_dr["solar_shift_hh"] = 0.0, 0
+        m_dr["geyser_shift_kwh"], m_dr["geyser_shift_hh"] = 0.0, 0
+        if cfg.get("geyser_shift") and not cfg.get("solar_shift"):
+            raise ValueError("geyser_shift uses the solar_shift slot; set both")
         if cfg.get("solar_shift"):
             if app_mode:
                 raise ValueError("solar_shift and dr_appliance both use the shiftable load; not combined")
@@ -691,6 +732,31 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                 dr_red[s0:s0 + SUN_SLOT_INTERVALS, i] -= e_kwh / (SUN_SLOT_INTERVALS * DT_H)
                 m_dr["solar_shift_kwh"] += e_kwh
                 m_dr["solar_shift_hh"] += 1
+            if cfg.get("geyser_shift"):
+                f_gy = W["flex_geyser"].reindex(day_ts).fillna(0).to_numpy(dtype=float)
+                morn = (h0 >= GEYSER_MORNING_IST[0]) & (h0 < GEYSER_MORNING_IST[1])
+                # Headroom: a geyser moves only while its phase's p90 forecast in the slot, plus battery charging
+                # and the geysers already moved, stays under GEYSER_HEADROOM of the phase rating. Without it the
+                # midday heat pushed the DT over its rating on hot April-May late mornings (low rooftop PV).
+                sl = slice(s0, s0 + SUN_SLOT_INTERVALS)
+                head = {p: GEYSER_HEADROOM * rating_kw_phase - fc[p]["p90"][sl] - np.clip(-plan[p][sl], 0, None)
+                        - (dr_red[sl][:, phase_mask[p]] * -1).clip(0, None).sum(axis=1) for p in PHASES}
+                for i in np.where(hh["geyser_shift"].to_numpy())[0]:
+                    e_kwh = float(f_gy[morn, i].sum()) * DT_H
+                    if e_kwh <= 0 or rng.random() < GEYSER_OVERRIDE_PROB:
+                        continue
+                    add_kw = (e_kwh + GEYSER_STANDING_LOSS_KWH) / (SUN_SLOT_INTERVALS * DT_H)
+                    ph_i = hh["phase"].iat[i]
+                    if (head[ph_i] < add_kw).any():
+                        m_dr["geyser_skip_hh"] = m_dr.get("geyser_skip_hh", 0) + 1
+                        continue
+                    head[ph_i] = head[ph_i] - add_kw
+                    # Energy accounting within the sampled day: the morning run goes, the midday run (plus the
+                    # tank's standing loss) comes; the midday heat serves the next morning.
+                    dr_red[morn, i] += f_gy[morn, i]
+                    dr_red[s0:s0 + SUN_SLOT_INTERVALS, i] -= (e_kwh + GEYSER_STANDING_LOSS_KWH) / (SUN_SLOT_INTERVALS * DT_H)
+                    m_dr["geyser_shift_kwh"] += e_kwh
+                    m_dr["geyser_shift_hh"] += 1
         if cfg["dr"]:
             # DR trigger. Default: the p50 forecast after the battery plan above the rating, on the top 5% days.
             # cfg dr_trigger_p90: the p90 forecast after the plan above 90% of the rating, on the top PEAK_DAY_PCT

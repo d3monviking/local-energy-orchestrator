@@ -68,7 +68,8 @@ def unit_pv_output_kw(lat: float, lon: float, weather_15min: pd.DataFrame) -> pd
         dni=weather_15min["dni_w_m2"].to_numpy(), ghi=weather_15min["ghi_w_m2"].to_numpy(),
         dhi=weather_15min["dhi_w_m2"].to_numpy(), dni_extra=dni_extra.to_numpy(), model="perez",
     )
-    poa_global = np.clip(np.asarray(poa["poa_global"]), 0, None)
+    # Perez returns NaN when the sun is on the horizon with zero irradiance (seen at sunrise intervals): no light, 0 W.
+    poa_global = np.clip(np.nan_to_num(np.asarray(poa["poa_global"], dtype=float), nan=0.0), 0, None)
     cell_temp = pvlib.temperature.faiman(
         poa_global, weather_15min["temperature_c"].to_numpy(), weather_15min["wind_speed_ms"].to_numpy()
     )

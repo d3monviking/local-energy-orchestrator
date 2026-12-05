@@ -490,7 +490,7 @@ Without night charging (`pxgd_sun`): rural 7.64 L, 20.1%; peri 8.31 L, 20.9%; ur
   - With the battery in place, DR has nothing left to cut: events make zero offers.
   - The daily solar-hours shift (J.3, ~₹6 per kWh moved) is where load shifting pays, and it is in the final design.
   - The battery's flexibility is already counted as DFPO capacity.
-- **Not modelled:** a morning (06–09 ToD peak) geyser shift, since only 6–7% of homes own a geyser.
+- **Geyser shift:** modelled later in J.8; worth ~₹4k NPV per DT, not added.
 
 ### J.7 Possible opportunity: align with BESCOM-area plants (not built)
 
@@ -500,3 +500,92 @@ Without night charging (`pxgd_sun`): rural 7.64 L, 20.1%; peri 8.31 L, 20.9%; ur
 - **Scale:** 10,000 DTs × ~180 kWh/day ≈ 1.8 GWh/day, about 16% of Pavagada's ~11 GWh/day.
 - **Expected effect on the plan:** probably small. IEX midday is already cheapest on 94% of days, even in the windy monsoon.
 - **Verify first:** whether SLDC/REMC publish day-ahead wind and solar forecasts LEO could use.
+
+### J.8 Hotter climate, geysers, and a forecast bug (rounds 5i-5l, 2026-12-06)
+
+**Sunrise NaN in the PV forecast (fixed).**
+- **Cause.** pvlib's Perez model returns NaN when the sun is on the horizon and irradiance is 0. One forecast interval at sunrise went NaN on 3 of 84 Bengaluru days and 14 of 84 Delhi-weather days.
+- **Effect.**
+  - NaN comparisons switched off the DR trigger and parts of the plan on those days.
+  - Hot-climate events were the worst hit: the top days made 0 AC events.
+  - The simulated world was not affected (`sim/loop.py` already filled PV NaN with 0).
+- **Fix.**
+  - `np.nan_to_num` on plane-of-array irradiance in `gateway/forecast/pv_model.py` and `world/pv_truth.py`.
+  - `eval/sweep.py` refuses to cache a NaN forecast.
+  - NaN days were dropped from every `*_pv2.pkl` cache.
+  - Test: `tests/test_pv_sunrise_nan.py`.
+- **Rerun (5k).** The final-design configs, `smart_only`, pv20 and every hot config were rerun. The final Bengaluru design came out identical to J.5. Configs not rerun (`pxgd`, `pxgd_sun_ac` and older) carry the error on 3 of 84 days. It only matters on DR-event days, and the battery designs make almost no offers.
+
+**Hot climate (`r3_hot`: the urban street and home mix under Delhi weather, 28.70 N 77.10 E).**
+- **Scenario.**
+  - AC owners 30% (ASSUMPTION; verify against Delhi survey data).
+  - DT 160 kVA. At 100 kVA it fails 15%/yr even with no hidden load; at 250 kVA it is never stressed.
+  - Unrecorded load 14.5%, fitted so the no-LEO failure rate is 2.40%/yr, the Bengaluru urban target (`fit_hot_*`).
+  - Economics are BESCOM's (tariff, augmentation, DFPO) with national IEX prices. The aim is to test the climate, not to model a Delhi DISCOM.
+- **Load shape.** Overload runs 10:00–22:00 on hot days, not just in the evening.
+- **AC enrolment.** 48% (the TPDDL take-up) or 90% (`r3_hot_enrol90`).
+- **Triggers.** p50 (events only when the forecast after the battery tops the rating), or p90 (`_acp90`: p90 above 90% of the rating on the top-20% days).
+
+Results at BESCOM's max fee, DFPO ₹2,000. At the max fee BESCOM is at break-even, so the operator NPV is the whole system NPV.
+
+| Design | Failures/yr | Op NPV | IRR | AC events/yr | AC kWh cut/yr | AC payouts/yr |
+|---|---|---|---|---|---|---|
+| No LEO | 2.40% | — | — | — | — | — |
+| Smart AC + pumps only, p90, 48% | 1.77% | −2.24 L | — | 74 | 1,907 | ₹11.4k |
+| Smart AC + pumps only, p90, 90% | 1.51% | −3.01 L | — | 74 | 3,493 | ₹21.0k |
+| **60 kWh final design (`pxgd_sun_nc`)** | **0.99%** | **6.87 L** | **19.1%** | 0 | 0 | 0 |
+| 60 kWh + smart AC, p50, 48% | 0.99% | 6.49 L | 18.5% | 4 | 117 | ₹0.7k |
+| 60 kWh + smart AC, p90, 48% | 0.95% | 5.75 L | 17.6% | 70 | 1,824 | ₹10.9k |
+| 60 kWh + smart AC, p90, 90% | 0.93% | 4.52 L | 16.0% | 70 | 3,301 | ₹19.8k |
+| 30 kWh final design | 1.17% | 1.21 L | 12.4% | 0 | 0 | 0 |
+| 30 kWh + smart AC, p90, 48% | 1.06% | 0.60 L | 11.2% | 74 | 1,948 | ₹11.7k |
+| 30 kWh + smart AC, p90, 90% | 0.98% | −0.55 L | 8.9% | 74 | 3,499 | ₹21.0k |
+
+- **AC DR works physically in the heat.**
+  - With the p90 trigger it fires on about 74 days a year.
+  - At 90% enrolment, AC alone takes failures from 2.40% to 1.51%.
+  - With 30 kWh it matches the 60 kWh battery's reliability (0.98% vs 0.99%).
+- **It does not pay.**
+  - Swapping 30 kWh of battery for AC controllers costs 7.4 L of NPV.
+  - Each event-hour of AC cut is paid at ~₹6/kWh and earns only the avoided failure.
+  - The battery earns every day: price shift, the solar shift and DFPO capacity.
+  - Controllers cost ₹20–37k plus payouts every year.
+- **Why AC-heavy Bengaluru gained little.** Bengaluru evenings are mild, so AC barely runs at the DT peak (J.6). In Delhi AC does run then, yet the battery still has to carry the daytime overload.
+- **Result.** More AC take-up buys reliability at a loss in every combination tested. The battery is the core and smart AC stays optional.
+- **The final design carries over.** At the same failure target, the 60 kWh final design gives 0.99%, 6.87 L, 19.1% in a Delhi-like climate, close to Bengaluru's 20–21%.
+
+**Geyser shift (`leo_60_15_pxgd_sun_nc_gy`).**
+- **Mechanism.** An enrolled storage geyser (30% of geyser owners, one ₹1,050 plug each) heats in the midday solar slot for the next morning instead of 05:30–09:00. It pays a 0.8 kWh standing loss and is overridden on 10% of days.
+- **IEX gap.** Morning 06–09 averages ₹5.11; the cheapest midday hour is ₹1.46.
+- **First run (no guard).**
+  - BESCOM's purchase saving rose ₹10k a year.
+  - Failures also rose: peri 1.75 → 2.09%, urban 1.39 → 1.65%.
+  - Cause: about 5 geysers (~8 kW) landed in a 10:00–12:00 slot when the DT is already close to its rating on hot April–May late mornings, with ~1% rooftop solar there is no midday dip.
+- **With the guard (5l).** A geyser moves only while the phase's p90 forecast in the slot, plus battery charging and geysers already moved, stays under 90% of the rating (`GEYSER_HEADROOM`).
+
+| Region | Failures | Op NPV | IRR | Geyser moves (84 days) | Skipped for headroom |
+|---|---|---|---|---|---|
+| Rural | 1.17% (no change) | 7.74 L | 20.3% | 0 (no enrolled geyser) | — |
+| Peri | 1.75% (no change) | 8.41 L (+0.04) | 21.0% | 63 | 322 |
+| Urban | 1.39% (no change) | 8.12 L (+0.04) | 20.6% | 77 | 297 |
+
+- **Not added to the final design.** The geyser shift is safe with the guard but worth only ~₹4k of NPV per DT: it moves on ~20% of eligible days and ~6–7% of homes own a geyser. It is worth revisiting where rooftop solar opens a midday dip (pv20) or geysers are common (north India winters).
+
+**pv20 with the final design (`r3_{region}_pv20`, `leo_60_15_pxgd_sun_nc`, solar homes at ₹2/kWh).** Compare I.7 (pxgd, Stream 2 at retail):
+
+| Region | Failures (no LEO → LEO) | Op NPV | IRR | BESCOM keeps @12% / @14% | Paid to solar homes/yr | Rooftop kWh absorbed/yr |
+|---|---|---|---|---|---|---|
+| Rural | 4.01 → 0.10% | 3.38 L | 14.7% | 1.97 / 0.51 L | ₹88k | 43,795 |
+| Peri | 2.24 → 0.15% | 5.47 L | 17.3% | 4.04 / 2.57 L | ₹88k | 45,072 |
+| Urban | 0.70 → 0.08% | 5.73 L | 17.7% | 4.30 / 2.82 L | ₹88k | 45,009 |
+
+**Where this leaves the design.** The final design is unchanged: `leo_60_15_pxgd_sun_nc`, J.5 table. Tested since J.5 and not added:
+- smart AC (Bengaluru and the Delhi-like test, 48% and 90% enrolment, p50 and p90 triggers);
+- a 30 kWh battery with AC;
+- the geyser shift (adds ~₹4k NPV).
+
+Covered elsewhere:
+- Pumps: the smart-pump slot and the solar shift.
+- Washing machines and EV/e-scooter charging: the solar shift's flexible load (J.3), plus the e-scooter area (round 5b).
+
+The remaining open items are inputs, not levers (I.3 calibration; the research checks in `docs/sources.md`).

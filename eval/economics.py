@@ -82,7 +82,7 @@ def annual_physical(sweep: dict, prices: dict[str, list[float]] | None = None,
                   "backup_kwh", "absorbed_export_kwh", "export_kwh", "energy_served_kwh"):
             a[k] = a.get(k, 0.0) + m[k] * scale
         for k in ("offers", "accepted", "verified_kwh", "incentive_rs", "rebound_kwh", "events",
-                  "pump_shift_kwh", "solar_shift_kwh", "ac_curtail_kwh", "ac_paid_rs", "precool_kwh", "ac_rebound_kwh", "ac_events",
+                  "pump_shift_kwh", "solar_shift_kwh", "geyser_shift_kwh", "ac_curtail_kwh", "ac_paid_rs", "precool_kwh", "ac_rebound_kwh", "ac_events",
                   "ac_participants"):
             a["dr_" + k] = a.get("dr_" + k, 0.0) + m["dr"].get(k, 0.0) * scale
     for a in out.values():
@@ -410,7 +410,7 @@ def renewables_report(phys: dict, base: dict, A: dict) -> dict:
     dis_eve = float(phys["discharge_h"][eve].sum())
     from eval.sweep import EFF
     rte = EFF * EFF   # one-way efficiency each direction
-    shifted = float(phys.get("dr_solar_shift_kwh", 0.0) + phys.get("dr_pump_shift_kwh", 0.0))
+    shifted = float(phys.get("dr_solar_shift_kwh", 0.0) + phys.get("dr_pump_shift_kwh", 0.0) + phys.get("dr_geyser_shift_kwh", 0.0))
     return {
         "battery_charge_solar_hours_kwh": charge_sol,
         "battery_charge_solar_hours_share": charge_sol / float(phys["charge_h"].sum()) if phys["charge_h"].sum() > 0 else 0.0,
@@ -473,7 +473,8 @@ def run(sweep_id: str) -> dict:
     for name in phys:
         phys[name]["smart_pumps"], phys[name]["smart_acs"] = n_pumps, n_acs
         if configs.get(name, {}).get("solar_shift"):
-            phys[name]["solar_shift_homes"] = solar_shift_count(load_scenario(Path(sp)) if sp else None)
+            phys[name]["solar_shift_homes"] = solar_shift_count(load_scenario(Path(sp)) if sp else None,
+                                                                geyser=bool(configs[name].get("geyser_shift")))
     base = phys["baseline"]
     # Verified kW: the cut in the DT's evening peak on the most stressed
     # days of the year (top share of sampled days by baseline peak) - the

@@ -345,3 +345,12 @@ Used (docs/results_r5.md section I): pre-tax equity IRR at 70:30, debt at 10.5-1
   - ToD tariff: day 09:00–18:00 off-peak; peaks 06:00–09:00 and 18:00–22:00.
   - Open-access banking: 8% in kind.
   - From Dec 2026, wheeled solar is set off against off-peak slots only (sunwavetech.com; vyqon.in).
+
+## Assumptions added 2026-12-06 (round 5i-5l; verify)
+| Item | Value | Status |
+|---|---|---|
+| Delhi-like test area: homes with AC | 30% | ASSUMPTION (verify vs Delhi household survey / TPDDL data) |
+| Delhi-like test area: DT rating, unrecorded load | 160 kVA, 14.5% | Fitted so the no-LEO failure rate equals the Bengaluru urban 2.40%/yr; not a Delhi DT |
+| Storage geyser standing loss when heated at midday for the next morning | 0.8 kWh/day | ASSUMPTION (verify vs BEE star-rating standing-loss limits, 15-25 L tank) |
+| Geyser shift overridden (water reheated in the morning anyway) | 10% of days | ASSUMPTION |
+| Geyser shift headroom | moves only while the phase's p90 forecast in the slot stays under 90% of rating | Design choice (`eval/sweep.GEYSER_HEADROOM`) |
