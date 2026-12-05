@@ -101,3 +101,4 @@ smart_dr:
   override_prob: 0.20          # IGC trial: 16-23% of events overridden
   pump_override_prob: 0.05     # household runs the pump at the usual time anyway
   shift_window_ist: [10, 15]   # LEO picks the 1-hour slot with the most forecast solar surplus
+  solar_shift_share: 0.3       # ASSUMPTION (verify): homes with a pump, washer or EV that take a smart plug / timer for the daily solar-hours shift

@@ -93,6 +93,7 @@ smart_dr:
   ac_payment_rs_per_kwh: 6
   override_prob: 0.2
   pump_override_prob: 0.05
+  solar_shift_share: 0.3  # ASSUMPTION (verify): homes with a pump, washer or EV taking a smart plug / timer for the daily solar-hours shift
   shift_window_ist:
   - 10
   - 15

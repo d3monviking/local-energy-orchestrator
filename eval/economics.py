@@ -82,7 +82,7 @@ def annual_physical(sweep: dict, prices: dict[str, list[float]] | None = None,
                   "backup_kwh", "absorbed_export_kwh", "export_kwh", "energy_served_kwh"):
             a[k] = a.get(k, 0.0) + m[k] * scale
         for k in ("offers", "accepted", "verified_kwh", "incentive_rs", "rebound_kwh", "events",
-                  "pump_shift_kwh", "ac_curtail_kwh", "ac_paid_rs", "precool_kwh", "ac_rebound_kwh", "ac_events",
+                  "pump_shift_kwh", "solar_shift_kwh", "ac_curtail_kwh", "ac_paid_rs", "precool_kwh", "ac_rebound_kwh", "ac_events",
                   "ac_participants"):
             a["dr_" + k] = a.get("dr_" + k, 0.0) + m["dr"].get(k, 0.0) * scale
     for a in out.values():
@@ -105,6 +105,9 @@ def capex_breakdown(cfg: dict, n_backup: int, A: dict, n_smart: tuple = (0, 0)) 
         sdc = A.get("smart_dr", {})
         items["smart_relays_controllers"] = (n_smart[0] * sdc.get("pump_relay_rs", 0)
                                              + n_smart[1] * sdc.get("ac_controller_rs", 0))
+    if cfg.get("solar_shift"):
+        # One 16 A smart plug / timer per enrolled home (same researched device price as the pump relay).
+        items["solar_shift_plugs"] = n_smart[2] * A.get("smart_dr", {}).get("pump_relay_rs", 0) if len(n_smart) > 2 else 0.0
     if cfg["battery"]:
         cap_kwh, power_kw = cfg["battery"]
         items["battery_packs"] = 3 * cap_kwh * c["battery_rs_per_kwh"]
@@ -141,14 +144,16 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
     # battery evening discharge + SMS DR + AC events (net of pre-cooling
     # and rebound) + pump load moved out of the evening.
     dr_evening_kwh = (phys["dr_verified_kwh"] - phys["dr_rebound_kwh"] + phys["dr_ac_curtail_kwh"]
-                      - phys["dr_precool_kwh"] - phys["dr_ac_rebound_kwh"] + phys["dr_pump_shift_kwh"])
+                      - phys["dr_precool_kwh"] - phys["dr_ac_rebound_kwh"] + phys["dr_pump_shift_kwh"]
+                      + (phys.get("dr_solar_shift_kwh", 0.0) if A.get("renewables", {}).get("daily_shift_paid_as_dfpo_energy") else 0.0))
     flex_kwh = float(phys["discharge_h"][evening].sum()) + max(0.0, dr_evening_kwh)
     sdc = A.get("smart_dr", {})
     n_pumps, n_acs = (phys.get("smart_pumps", 0), phys.get("smart_acs", 0)) if cfg.get("smart") else (0, 0)
+    n_sun = phys.get("solar_shift_homes", 0) if cfg.get("solar_shift") else 0
     dr_paid = phys["dr_incentive_rs"] + phys["dr_ac_paid_rs"] + n_pumps * 12 * sdc.get("pump_fee_rs_per_month", 0)
 
     # ---- Operator
-    capex = capex_breakdown(cfg, n_backup, A, (n_pumps, n_acs))
+    capex = capex_breakdown(cfg, n_backup, A, (n_pumps, n_acs, n_sun))
     capex_total = sum(capex.values())
     battery_capex = capex.get("battery_packs", 0.0)
     # DFPO is capacity: verified kW cut at the peak instance (run() measures
@@ -384,6 +389,36 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
         "system_npv": npv + discom_npv,
         "kerc_tests": kerc_tests,
         "households": households, "reliability": reliability,
+        "renewables": renewables_report(phys, base, A),
+    }
+
+
+def renewables_report(phys: dict, base: dict, A: dict) -> dict:
+    """What LEO does for renewable intermittency, in kWh a year per DT (the problem statement's measure): midday
+    renewable-hours energy carried into the evening gap, flexible load moved into the solar hours, local rooftop
+    solar kept on the LT network, and the change in the DT's grid draw by period against no LEO.
+    Hours are IST, clock hours [lo, hi). Grid solar hours: KPTCL SLDC load-wind-solar profile, solar ~09-15 IST
+    (owner's research). Evening gap: KERC ToD peak 18-22 IST, when solar has gone and demand peaks."""
+    R = A.get("renewables", {})
+    sol, eve = _hours(R.get("grid_solar_hours_ist", [9, 15])), _hours(R.get("evening_gap_hours_ist", [18, 22]))
+    imp, imp0 = phys["import_h"], base["import_h"]
+    charge_sol = float(phys["charge_h"][sol].sum())
+    dis_eve = float(phys["discharge_h"][eve].sum())
+    from eval.sweep import EFF
+    rte = EFF * EFF   # one-way efficiency each direction
+    shifted = float(phys.get("dr_solar_shift_kwh", 0.0) + phys.get("dr_pump_shift_kwh", 0.0))
+    return {
+        "battery_charge_solar_hours_kwh": charge_sol,
+        "battery_charge_solar_hours_share": charge_sol / float(phys["charge_h"].sum()) if phys["charge_h"].sum() > 0 else 0.0,
+        "battery_discharge_evening_gap_kwh": dis_eve,
+        # Solar-hours energy delivered in the evening gap (bounded by both ends; round trip lost on the way).
+        "solar_hours_energy_into_evening_kwh": min(charge_sol * rte, dis_eve),
+        "rooftop_solar_kept_local_kwh": float(phys["absorbed_export_kwh"]),
+        "flexible_load_moved_to_solar_hours_kwh": shifted,
+        "grid_draw_evening_gap_kwh_base": float(imp0[eve].sum()), "grid_draw_evening_gap_kwh": float(imp[eve].sum()),
+        "grid_draw_solar_hours_kwh_base": float(imp0[sol].sum()), "grid_draw_solar_hours_kwh": float(imp[sol].sum()),
+        "evening_gap_share_of_daily_draw_base": float(imp0[eve].sum() / imp0.sum()) if imp0.sum() else 0.0,
+        "evening_gap_share_of_daily_draw": float(imp[eve].sum() / imp.sum()) if imp.sum() else 0.0,
     }
 
 
@@ -423,7 +458,7 @@ def run(sweep_id: str) -> dict:
                                        else f"{price_file}: each simulated day at its own IEX DAM prices")
     configs = sweep["params"]["configs"]
     n_backup = len(sweep["params"]["backup_premises"])
-    from eval.sweep import smart_enrolment
+    from eval.sweep import smart_enrolment, solar_shift_count
     from world.feeder import load_scenario
     sp = sweep["params"].get("scenario_path")
     n_pumps, n_acs = smart_enrolment(load_scenario(Path(sp)) if sp else None)
@@ -433,6 +468,8 @@ def run(sweep_id: str) -> dict:
         A["neighbourhood"]["households"] = int(load_scenario(Path(sp))["households"]["count"])
     for name in phys:
         phys[name]["smart_pumps"], phys[name]["smart_acs"] = n_pumps, n_acs
+        if configs.get(name, {}).get("solar_shift"):
+            phys[name]["solar_shift_homes"] = solar_shift_count(load_scenario(Path(sp)) if sp else None)
     base = phys["baseline"]
     # Verified kW: the cut in the DT's evening peak on the most stressed
     # days of the year (top share of sampled days by baseline peak) - the

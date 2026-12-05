@@ -182,6 +182,11 @@ CONFIGS = {
     # Guard on ordinary days only; forecast peak days are plain shave (round 5b, after seed 7 showed the
     # guard under-protects heavy DTs when the p50 forecast is low).
     "leo_60_15_pxgd": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True, "label": "LEO, 3 x 60 kWh, price-aware with rating guard on ordinary days, plain shave on peak days"},
+    # solar_shift (RE alignment, 2026-12-05): enrolled homes' shiftable load (pump, washer, EV) that would run in the
+    # evening is moved every day into the 2 h midday slot with the most forecast surplus (smart plug / timer).
+    "leo_60_15_pxgd_sun": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
+                           "solar_shift": True, "label": "LEO, pxgd + daily shift of flexible loads into the solar hours"},
+    "sun_only": {"battery": None, "dr": True, "solar_shift": True, "label": "Daily shift of flexible loads into the solar hours, no storage"},
     "leo_60_15_final2": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True, "charge_cap": True, "label": "LEO final v2: pxgd + charging capped + appliance DR (p90)"},
     "leo_60_15_final": {"battery": (60.0, 15.0), "dr": True, "dr_appliance": True, "dr_trigger_p90": True, "price_k": PRICE_K, "rating_guard": True, "charge_cap": True, "label": "LEO final: 3 x 60 kWh, price-aware, rating guard, charging capped, appliance DR (p90)"},
     "dr_system_paid": {"battery": None, "dr": True, "dr_system": True, "dr_min_offer": 25.0, "label": "DR on system-peak evenings, all homes, offers of Rs 25-100 per event"},
@@ -270,6 +275,19 @@ def record_response(a: dict, level: float, resp) -> None:
         a["ar"] += ok
 
 
+SUN_EVENING_IST = (17.0, 23.0)   # shiftable load starting in these hours is moved
+SUN_SLOT_INTERVALS = 8           # into one 2-hour midday slot
+
+
+def solar_shift_enrolled(own: pd.DataFrame, sd: dict, seed: int) -> np.ndarray:
+    """Homes with a pump, washer or EV that took a smart plug / timer for the daily solar-hours shift. Own rng."""
+    has = np.zeros(len(own), bool)
+    for k in ("has_pump", "has_washer", "has_ev"):
+        if k in own.columns:
+            has |= own[k].fillna(False).to_numpy(bool)
+    return has & (np.random.default_rng(seed + 4).random(len(own)) < sd.get("solar_shift_share", 0.0))
+
+
 def smart_enrolment(scenario: dict | None = None) -> tuple[int, int]:
     """(enrolled pumps, enrolled ACs) - same draws as build_world, without
     building the loads (ownership is the first draw on the world rng)."""
@@ -283,6 +301,16 @@ def smart_enrolment(scenario: dict | None = None) -> tuple[int, int]:
     pump = own["has_pump"].to_numpy(bool) & (erng.random(len(own)) < sd.get("pump_relay_share", 0.0))
     ac = own["has_ac"].to_numpy(bool) & (erng.random(len(own)) < sd.get("ac_controller_share", 0.0))
     return int(pump.sum()), int(ac.sum())
+
+
+def solar_shift_count(scenario: dict | None = None) -> int:
+    """Homes enrolled in the daily solar-hours shift (same draw as build_world)."""
+    from world.households import assign_ownership_and_truth
+    scenario = scenario or load_scenario()
+    feeder = build_feeder(scenario)
+    _, _, own = assign_ownership_and_truth(feeder.household, scenario["households"]["shares"],
+                                           np.random.default_rng(scenario["sim"]["seed"]))
+    return int(solar_shift_enrolled(own.reset_index(drop=True), scenario.get("smart_dr", {}), scenario["sim"]["seed"]).sum())
 
 
 def pretrain_bandit(hh: pd.DataFrame, rng: np.random.Generator) -> tuple[LinUCB, dict]:
@@ -349,6 +377,8 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
     forecasts: dict[date_cls, dict] = {}
     tag = Path(scenario_path).stem if scenario_path else "scenario"
     cache = Path("eval/results/forecast_cache.pkl" if tag == "scenario" else f"eval/results/forecast_cache_{tag}.pkl")
+    # PV model v2 (world/pv_truth.OTHER_LOSSES, 2026-12-05): forecasts made against the old, higher PV are stale.
+    cache = cache.with_name(cache.stem + "_pv2.pkl")
     cached = pickle.loads(cache.read_bytes()) if cache.exists() else {}
     folds: dict[int, list] = {}
     for week in weeks:
@@ -412,6 +442,7 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
     has_ac = hh["id"].map(truth["has_ac"]).fillna(False).to_numpy(bool)
     hh["smart_pump"] = has_pump & (erng.random(len(hh)) < sd.get("pump_relay_share", 0.0))
     hh["smart_ac"] = has_ac & (erng.random(len(hh)) < sd.get("ac_controller_share", 0.0))
+    hh["solar_shift"] = solar_shift_enrolled(truth.reindex(hh["id"]), sd, scenario["sim"]["seed"])
     pump_sched = None
     if "pump_pm_start" in truth.columns:   # per-home evening run: (kW, start IST, hours)
         t = truth.reindex(hh["id"])
@@ -603,7 +634,9 @@ def run_task(task: tuple[str, int]) -> list[dict]:
             sched = W["pump_sched"]
             lo, hi = sd["shift_window_ist"]
             fc_tot = sum(fc[p]["p50"] for p in PHASES)
-            cand = [i for i in range(92) if lo <= local_h[i] - 0.25 and local_h[i + 3] <= hi]
+            # Local hours wrap at 05:30 IST (UTC midnight): the slot's hours must rise (fixed 2026-12-05; before, the
+            # "midday" pump slot could land at 23:30 IST, so smart-pump results before then are wrong).
+            cand = [i for i in range(92) if lo <= local_h[i] - 0.25 and local_h[i] < local_h[i + 3] <= hi]
             s0 = min(cand, key=lambda i: fc_tot[i:i + 4].sum())
             m_dr["pump_slot_ist"] = float(local_h[s0] - 0.25)
             for i in np.where(hh["smart_pump"].to_numpy())[0]:
@@ -624,6 +657,28 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                 dr_red[s0:s0 + 4, i] -= 0.75
                 m_dr["pump_shift_kwh"] += 0.75 * len(eve) * DT_H
                 m_dr["pump_shift_hh"] += 1
+        m_dr["solar_shift_kwh"], m_dr["solar_shift_hh"] = 0.0, 0
+        if cfg.get("solar_shift"):
+            if app_mode:
+                raise ValueError("solar_shift and dr_appliance both use the shiftable load; not combined")
+            f_sh = W["flex_shift"].reindex(day_ts).fillna(0).to_numpy(dtype=float)
+            h0 = local_h - 0.25
+            eve_m = (h0 >= SUN_EVENING_IST[0]) & (h0 < SUN_EVENING_IST[1])
+            lo, hi = sd["shift_window_ist"]
+            fc_tot = sum(fc[p]["p50"] for p in PHASES)
+            # The day's intervals start at UTC midnight (05:30 IST), so local hours wrap: require the slot's hours to rise.
+            cand = [i for i in range(96 - SUN_SLOT_INTERVALS)
+                    if lo <= h0[i] and h0[i] < h0[i + SUN_SLOT_INTERVALS - 1] and h0[i + SUN_SLOT_INTERVALS - 1] + 0.25 <= hi]
+            s0 = min(cand, key=lambda i: fc_tot[i:i + SUN_SLOT_INTERVALS].sum())
+            m_dr["solar_slot_ist"] = float(h0[s0])
+            for i in np.where(hh["solar_shift"].to_numpy())[0]:
+                e_kwh = float(f_sh[eve_m, i].sum()) * DT_H
+                if e_kwh <= 0 or rng.random() < sd.get("pump_override_prob", 0.0):
+                    continue
+                dr_red[eve_m, i] += f_sh[eve_m, i]
+                dr_red[s0:s0 + SUN_SLOT_INTERVALS, i] -= e_kwh / (SUN_SLOT_INTERVALS * DT_H)
+                m_dr["solar_shift_kwh"] += e_kwh
+                m_dr["solar_shift_hh"] += 1
         if cfg["dr"]:
             # DR trigger. Default: the p50 forecast after the battery plan above the rating, on the top 5% days.
             # cfg dr_trigger_p90: the p90 forecast after the plan above 90% of the rating, on the top PEAK_DAY_PCT

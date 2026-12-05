@@ -331,3 +331,17 @@ Secondary summaries; clause numbers of the 2024 regulations not confirmed.
 Used (docs/results_r5.md section I): pre-tax equity IRR at 70:30, debt at 10.5-11.5% (SBI MCLR assumed ~8.5-9.5% + 200 bp:
 **MCLR not checked**), 7- and 10-year loans (inside the 10-year battery life, not the 15-year norm), compared with
 14-15.5% post-tax RoE grossed up at 25.17% corporate tax (= 18.7-20.7% pre-tax).
+
+## Owner's research, 2026-12-05 (renewables, RCO, curtailment)
+
+- **Karnataka generation by source.** KPTCL SLDC (kptclsldc.in, Load curve page) publishes daily snapshots and load-wind-solar profiles, not a public hourly archive. Peak demand 20,094 MW on 11 Sep 2026 (18,655 MW on 13 Mar 2026). Renewables are about two-thirds of installed capability and 56.4% of metered in-state generation in live snapshots (New Indian Express, 22 Sep 2026; energymap.in). Sample day, 21 Sep 2026 (16,719 MW peak at 11:00): thermal 78.35 MU, major hydel 34.40 MU, other hydel 11.76 MU, solar 32.34 MU, wind 13.55 MU. Solar is concentrated 09:00–15:00 IST. Demand peaks 06:00–09:00 and 18:00–22:00 (Down To Earth; vyqon.in).
+- **RCO.** MoP S.O. 4421(E), 27 Sep 2025, under EC Act s.14(x). Total obligation: FY25 29.91%, FY26 33.01%, FY27 35.95%, FY28 38.81%, FY29 41.36%, FY30 43.33%.
+  - FY27 split: wind 1.97%, hydro 1.34%, distributed RE 2.70%, other 29.94%.
+  - Shortfall penalties fall under EC Act s.26(3). A shortfall can be bridged with RECs or buyout (resolven.com).
+  - KERC Eleventh Amendment 2025. The draft KERC RE Procurement Regulations 2026 (Oct 2026) align with the national trajectory (elekore.com; reslink.org).
+  - No public BESCOM RPO/RCO compliance scorecard was found.
+- **Curtailment.** About 5% overall in late 2025 (Down To Earth). Thermal units struggle to ramp down to their 55% technical minimum. In Nov 2026 KERC dismissed solar curtailment claims and partly allowed wind claims (Mercom).
+- **Midday surplus.** BESCOM handles it through tariffs and scheduling, not storage:
+  - ToD tariff: day 09:00–18:00 off-peak; peaks 06:00–09:00 and 18:00–22:00.
+  - Open-access banking: 8% in kind.
+  - From Dec 2026, wheeled solar is set off against off-peak slots only (sunwavetech.com; vyqon.in).

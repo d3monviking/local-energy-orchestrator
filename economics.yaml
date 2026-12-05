@@ -122,6 +122,18 @@ discom:
   value_of_lost_load_rs_per_kwh: 40   # verify: used for the societal outage value only
   technical_loss_pct: 9.13            # research: BESCOM AT&C FY 2023-24 (context; losses are computed by the power flow)
 
+renewables:
+  # Reporting hours for the renewables report (eval/economics.renewables_report), IST [lo, hi).
+  grid_solar_hours_ist: [9, 15]       # research: KPTCL SLDC load-wind-solar profile, solar concentrated ~09:00-15:00
+  evening_gap_hours_ist: [18, 22]
+  # Does BESCOM pay the DFPO evening-energy rate for load LEO moves out of the evening EVERY day (solar_shift)?
+  # A daily habit sinks into the DFPO baseline (KERC DF Regs: baseline from recent days), so after a few weeks it no
+  # longer verifies as a reduction. false = conservative (the shift's value is then BESCOM's purchase saving only).
+  daily_shift_paid_as_dfpo_energy: false     # research: KERC ToD evening peak 18:00-22:00, after solar drops off
+  # Context, not inputs (owner's research 2026-12-05): MoP RCO (S.O. 4421(E), 27 Sep 2025) total 33.01% FY26,
+  # 35.95% FY27 (of which distributed RE 2.70%), 43.33% FY30; KERC draft RPO Regulations 2026 align to it.
+  # Karnataka curtailment ~5% (late 2025); KERC (Nov 2026) dismissed solar curtailment compensation claims.
+
 smart_dr:
   # Enrolment shares, AC curtailment and the per-event payment are in
   # scenario.yaml (they drive the simulation); costs are here.

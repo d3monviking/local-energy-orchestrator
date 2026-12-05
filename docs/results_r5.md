@@ -366,3 +366,63 @@ With 20% of homes on rooftop PV (everything else unchanged; the unrecorded load 
 - Solar takes daytime load off the DT, so baseline failures fall (rural 7.46 -> 4.01%) and the battery takes them to ~0.1%.
 - Who gets the pot is a design choice with no effect on the operator or BESCOM: solar homes for what they put in
   (Rs 3,400-4,900/yr each), or everyone (Rs 57-81/home-month).
+
+## J. Round 5e-5f (2026-12-05): realistic PV yield; renewables report; daily solar-hours shift
+
+### J.1 PV yield corrected (`world/pv_truth.OTHER_LOSSES` = 0.19)
+
+- **The problem.** The PV model gave about 1,800 kWh/kWp/yr. Open-Meteo GHI averages 5.75 kWh/m²/day for Bengaluru, against about 5.0–5.3 measured on the ground. Shading, mismatch, degradation and availability losses were also missing.
+- **The fix.** It now gives 4.0 kWh/kWp/day, about 1,460 kWh/kWp/yr. That is the MNRE / PM Surya Ghar rule of thumb, still to verify. The 12 sampled weeks scale to about 1,500.
+- **Forecasts.** The forecast caches are versioned (`_pv2`), so old forecasts made against the higher PV are not reused.
+- **Runs.** Every run with rooftop PV was redone: `r3_{region}_pv20`, and `r3_{peri,urban}_irtpv2` at today's share. Rural has no PV homes, so it is unchanged.
+
+pxgd, Stream 2 to solar homes only, DFPO ₹2,000/kW-yr:
+
+| Case | Failures base → LEO | Op NPV | IRR | BESCOM keeps @12% / @14% | Per solar home |
+|---|---|---|---|---|---|
+| Peri, today (1 PV home) | 6.62 → 1.75% | 7.10 L | 19.5% | 5.70 / 4.25 L | ₹11,349/yr |
+| Urban, today (2 PV homes) | 2.58 → 1.38% | 3.40 L | 14.7% | 1.99 / 0.54 L | ₹36,050/yr |
+| Rural, 20% PV | 3.90 → 0.10% | 2.56 L | 13.6% | 1.44 / −0.38 L | ₹4,859/yr |
+| Peri, 20% PV | 2.49 → 0.17% | 3.80 L | 15.3% | 2.99 / 1.17 L | ₹3,409/yr |
+| Urban, 20% PV | 0.84 → 0.09% | 3.62 L | 15.0% | 2.77 / 0.95 L | ₹3,385/yr |
+
+- **20% PV.** Export falls by about 23%. The battery still absorbs about 46–48 MWh/yr, because it is full most days. The household pot is still capped at about ₹1 L/yr.
+- **Today's share.** Smaller PV means less absorbed export and a smaller Stream 2. That lifts urban to 14.7%.
+- **Open: Stream 2 rate.** ₹8/kWh pays 1–2 homes ₹11–36k/yr each. The real system value is about ₹0.35–0.45/kWh (line losses), and the home is already credited by net or gross metering. A fixed ₹2/kWh within the cap has been proposed; awaiting the owner's decision.
+
+### J.2 Renewables report (`eval/economics.renewables_report`, key `renewables` in every result)
+
+For each DT and year, the report gives:
+- battery charge in the grid's solar hours (09–15 IST, KPTCL SLDC profile);
+- solar-hours energy delivered in the evening gap (18–22, the KERC ToD peak);
+- rooftop solar kept on the LT network;
+- flexible load moved into the solar hours;
+- the DT's grid draw by period, against no LEO.
+
+pxgd, today's PV:
+
+| Region | Battery charge in solar hours | Solar-hours kWh delivered 18–22 | Rooftop kept local | Evening-gap draw, no LEO → LEO | Evening share of daily draw |
+|---|---|---|---|---|---|
+| Rural | 43.9 MWh (89% of charge) | 37.0 MWh | 0 | 102.3 → 64.5 MWh | 27.9% → 17.4% |
+| Peri | 43.6 MWh (89%) | 34.7 MWh | 1.4 MWh | 139.5 → 104.1 MWh | 25.2% → 18.7% |
+| Urban | 44.3 MWh (90%) | 34.1 MWh | 9.0 MWh | 122.3 → 87.7 MWh | 24.8% → 17.6% |
+
+- **What LEO already does for renewables.** It moves about 35–37 MWh/yr per DT of midday energy, when Karnataka's grid is solar-rich, into the evening gap. The DT's dependence on the evening draws down by about a third.
+- **RCO.** The MoP RCO is 35.95% in FY27; its distributed-RE part is 2.70%. It counts renewable energy procured or consumed. LEO does not add generation; it shifts when energy is drawn, so it is not an RCO credit in itself. Its value runs through the evening purchase saving already counted, and through curtailment avoided. Karnataka curtailment is about 5%, and KERC (Nov 2026) has denied solar curtailment compensation. We have no hourly curtailment data to value that.
+
+### J.3 Daily solar-hours shift (`leo_60_15_pxgd_sun`, `sun_only`; `solar_shift_share` 0.3 ASSUMPTION)
+
+- **How it works.** Each day, enrolled homes with a pump, washer or EV have their 17–23 IST shiftable load moved into the 2-hour slot in 10–15 IST with the lowest forecast feeder load. Each enrolled home has one 16 A smart plug at ₹2,090 (researched); 5% of days are overridden.
+- **Bug fixed during this round.** The day's intervals start at 05:30 IST, so the slot search could wrap to 23:30. The first full runs moved load to 23:30 and were discarded. The pre-existing smart-pump slot had the same bug, so smart-pump results before 2026-12-05 are wrong. None of the final-design figures use it.
+
+| Region | Homes / kWh moved per yr | Failures | Op NPV | IRR | BESCOM keeps @12% / @14% | BESCOM purchase saved |
+|---|---|---|---|---|---|---|
+| Rural | 6 / 452 | 1.20 → 1.21% | 7.48 → 7.56 L | 20.0 → 20.0% | 6.07 → 6.14 / 4.61 → 4.67 L | +₹2.8k/yr |
+| Peri | 19 / 1,590 | 1.75 → 1.78% | 7.10 → 7.52 L | 19.5 → 19.8% | 5.70 → 6.09 / 4.25 → 4.59 L | +₹9.4k/yr |
+| Urban | 21 / 2,835 | 1.37 → 1.40% | 3.40 → 4.33 L | 14.7 → 15.8% | 1.99 → 2.89 / 0.54 → 1.39 L | +₹16.8k/yr |
+
+- **Value per kWh.** The shift is worth about ₹6/kWh moved to the system: the evening/midday IEX spread grossed up for losses. It pays for its plugs in peri and urban. Rural has few pumps or washers and no EVs on these DTs; irrigation pumps sit on segregated agricultural feeders.
+- **Failures.** They do not change; the battery already carries the evening.
+- **Without the battery (`sun_only`)** the operator loses ₹1.8–2.5 L. The shift is an add-on, not a standalone design.
+- **Who gets paid for the shifted kWh.** At the maximum fee BESCOM can pay, operator NPV is the whole system surplus. So whether BESCOM pays the DFPO energy rate for the shifted kWh (`renewables.daily_shift_paid_as_dfpo_energy`, default false) moves money between the two, not the total. A daily habit sinks into the DFPO baseline, so the conservative default stands.
+- **To verify.** The 30% uptake. Also whether EV charging can really move to midday, since commuter EVs are away then.

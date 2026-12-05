@@ -35,6 +35,12 @@ AZIMUTH_STD_DEG = 15.0     # installer variation
 SOILING_RANGE = (0.92, 0.98)  # fraction of irradiance retained
 
 WIRING_LOSS = 0.02
+# Everything pvlib's chain above leaves out: shading, module mismatch, light-induced and age degradation, nameplate
+# tolerance, inverter downtime, and the reanalysis irradiance running high (Open-Meteo GHI here averages 5.75
+# kWh/m2/day for Bengaluru; ground data put it nearer 5.0-5.3). Without it the model gave ~1,800 kWh/kWp/yr.
+# Calibrated so a typical system (12.5 deg tilt, due south, soiling 0.95) yields ~1,460 kWh/kWp/yr = 4.0 kWh/kWp/day.
+# (verify) the 4.0 kWh/kWp/day: MNRE / PM Surya Ghar's rule of thumb for rooftop PV (about 120 units/kW/month).
+OTHER_LOSSES = 0.19
 TEMP_COEFF_PDC = -0.0037  # %/degC, typical crystalline-silicon module
 
 
@@ -94,7 +100,7 @@ def true_ac_output_kw(
     ac_w = pvlib.inverter.pvwatts(dc_w, pdc0=pdc0_w)  # eta_inv_nom default handles efficiency + clipping
 
     ac_kw = np.clip(ac_w, 0, None) / 1000.0
-    ac_kw *= soiling * (1 - WIRING_LOSS)
+    ac_kw *= soiling * (1 - WIRING_LOSS) * (1 - OTHER_LOSSES)
     return ac_kw
 
 

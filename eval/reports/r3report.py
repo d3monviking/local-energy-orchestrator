@@ -24,6 +24,9 @@ def prep(sid):
     n_p, n_a = smart_enrolment(sc)
     for n in phys:
         phys[n]["smart_pumps"], phys[n]["smart_acs"] = n_p, n_a
+        if sw["params"]["configs"].get(n, {}).get("solar_shift"):
+            from eval.sweep import solar_shift_count
+            phys[n]["solar_shift_homes"] = solar_shift_count(sc)
     base = phys["baseline"]
     days = sorted(base["ep_by_day"], key=lambda d: -base["ep_by_day"][d]); top = days[:max(1, round(len(days) * 0.1))]
     for n in phys:
