@@ -338,3 +338,31 @@ pxgd, BESCOM max fee, DFPO Rs 2,000 (today):
   taken instead of failures avoided because it is larger), not from failures avoided.
 - The protection claim does: "failures fall 85%" holds only if every failure is thermal. Quote rural as 21-84% and
   peri 16-74% fewer failures, by share. The energy audit and failure records from a pilot (cause per failure) settle it.
+
+### I.7 Stream 1 removed; rooftop solar on 20% of homes (`r3_{region}_pv20`)
+
+**Stream 1 is now off by default** (`economics.yaml operator.stream1: false`). With Stream 2 on the solar contribution it
+paid each absorbed rooftop kWh twice. Today's solar share (0-2 PV homes per DT, PM Surya Ghar: <1% of Bengaluru homes),
+pxgd, BESCOM max fee, DFPO today:
+
+| region | Stream 1 + 2 (old) | Stream 2 only (now) | 20% of revenue to every home instead |
+|---|---|---|---|
+| rural | 7.48 L, IRR 20.0%, Rs 0 paid | same (no PV homes) | 1.72 L, 12.4%, Rs 78/home-month |
+| peri | 6.13 L, 18.3%, Rs 27k to 1 home | 6.81 L, 19.2%, Rs 16k to 1 home | 1.99 L, 12.8%, Rs 53/home-month |
+| urban | 2.05 L, 12.9%, Rs 95k to 2 homes | 2.34 L, 13.3%, Rs 90k to 2 homes | 2.05 L, 12.9%, Rs 53/home-month |
+
+With 20% of homes on rooftop PV (everything else unchanged; the unrecorded load was fitted at today's PV):
+
+| region | failures/yr no LEO -> pxgd | op NPV | IRR | BESCOM keeps (op 12% / 14%) | paid to homes | per solar home | if shared by all |
+|---|---|---|---|---|---|---|---|
+| rural | 4.01 -> 0.09 | 2.68 L | 13.8% | 1.6 L / -0.2 L | Rs 98k/yr (capped) | Rs 4,884/yr (20 homes) | Rs 81/home-month |
+| peri | 2.24 -> 0.14 | 3.98 L | 15.5% | 3.2 L / 1.4 L | Rs 103k/yr (capped) | Rs 3,434/yr (30 homes) | Rs 57/home-month |
+| urban | 0.70 -> 0.07 | 3.86 L | 15.3% | 3.1 L / 1.3 L | Rs 103k/yr (capped) | Rs 3,418/yr (30 homes) | Rs 57/home-month |
+
+- The battery absorbs ~48,000 kWh/yr of rooftop export per DT. At Rs 8/kWh that is Rs 3.9 L of claims, so the household
+  pot always fills to its cap (alpha 20% of operator revenue, ~Rs 1 L/yr): whichever way it is split, the operator pays
+  the same and its NPV is the same. Rural and peri lose 3-5 L of operator NPV against today because the pot is now spent;
+  urban gains (more energy through the battery, higher fee).
+- Solar takes daytime load off the DT, so baseline failures fall (rural 7.46 -> 4.01%) and the battery takes them to ~0.1%.
+- Who gets the pot is a design choice with no effect on the operator or BESCOM: solar homes for what they put in
+  (Rs 3,400-4,900/yr each), or everyone (Rs 57-81/home-month).

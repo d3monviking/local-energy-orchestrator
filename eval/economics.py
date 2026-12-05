@@ -169,7 +169,10 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
                         + (n_backup * 12 * A["backup"]["subscription_rs_per_premise_month"] if cfg["battery"] else 0.0)),
     }
     revenue_total = sum(revenue.values())
-    stream1 = phys["absorbed_export_kwh"] * (t["feed_in_tariff_rs_per_kwh"] + t["retail_rs_per_kwh"]) / 2.0
+    # Stream 1 (payment for rooftop export the battery absorbs) is off by default since 2026-12-05: with Stream 2 on the
+    # solar contribution it paid the same kWh twice (Rs 5.47 + Rs 8). operator.stream1: true restores it.
+    stream1 = (phys["absorbed_export_kwh"] * (t["feed_in_tariff_rs_per_kwh"] + t["retail_rs_per_kwh"]) / 2.0
+               if A["operator"].get("stream1", True) else 0.0)
     # Stream 2: rebate on discharge. basis 'solar_contribution' (default, owner's decision 2026-12-04): only up to
     # the rooftop export the battery absorbed (homes are rebated for what they put in); 'discharge': all discharge.
     s2_kwh = (min(discharge_kwh, float(phys["absorbed_export_kwh"]))

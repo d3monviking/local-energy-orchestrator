@@ -15,6 +15,7 @@ neighbourhood:
 
 operator:
   # Share of realised revenue paid out to households (Architecture §12.2).
+  stream1: false                      # 2026-12-05: Stream 1 off; Stream 2 on the solar contribution pays absorbed rooftop kWh once, at retail
   stream2_basis: solar_contribution   # owner's decision 2026-12-04: households are rebated for the rooftop solar the battery absorbed, not all discharge ('discharge' = old rule)
   alpha: 0.20                         # design choice: a deal exists up to ~29% for the recommended design (eval/economics.py max_alpha_for_deal); DR incentives are paid first regardless
 
