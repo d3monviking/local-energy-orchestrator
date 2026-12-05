@@ -281,7 +281,7 @@ how: CT energy against billing on real stressed DTs.
 
 ### I.4 What households get
 
-Final design (pxgd), BESCOM max fee, per year:
+Final design (pxgd), BESCOM max fee, per year, with Stream 1 still on (superseded: Stream 1 is now off, see I.7):
 
 | region | DR incentives | solar rebate (Streams 1+2) | backup | everyone else |
 |---|---|---|---|---|
