@@ -40,8 +40,9 @@ INSERT_SQL = {
     # a live day registers itself (gateway/service.py); a repeat, or the cloud having done it first, changes nothing
     "run": """INSERT INTO run (run_id, scenario, leo_enabled, seed, sim_start, sim_end, notes)
         VALUES (%(run_id)s,%(scenario)s,%(leo_enabled)s,%(seed)s,%(sim_start)s,%(sim_end)s,%(notes)s) ON CONFLICT DO NOTHING""",
-    "sensor_reading": """INSERT INTO sensor_reading (run_id, sensor_id, ts_end, voltage_v, supply_present, provenance)
-        VALUES (%(run_id)s,%(sensor_id)s,%(ts_end)s,%(voltage_v)s,%(supply_present)s,'measured') ON CONFLICT DO NOTHING""",
+    # active_power_kw: the busbar CT (far-end sensors: None). Needs migration 006 in the cloud database.
+    "sensor_reading": """INSERT INTO sensor_reading (run_id, sensor_id, ts_end, voltage_v, supply_present, provenance, active_power_kw)
+        VALUES (%(run_id)s,%(sensor_id)s,%(ts_end)s,%(voltage_v)s,%(supply_present)s,'measured',%(active_power_kw)s) ON CONFLICT DO NOTHING""",
     "battery_telemetry": """INSERT INTO battery_telemetry (run_id, block_id, ts, soc, power_kw, voltage_v, grid_present, alarm_bits)
         VALUES (%(run_id)s,%(block_id)s,%(ts)s,%(soc)s,%(power_kw)s,%(voltage_v)s,%(grid_present)s,%(alarm_bits)s)
         ON CONFLICT DO NOTHING""",
@@ -59,6 +60,15 @@ INSERT_SQL = {
                           AND kind = %(kind)s::event_kind_t AND scope IS NOT DISTINCT FROM %(scope)s
                           AND source = %(source)s AND payload IS NOT DISTINCT FROM %(payload)s::jsonb)""",
 }
+
+
+# Fields added to a table after rows may already sit in a gateway's buffer: those rows are sent with the default.
+ROW_DEFAULTS = {"sensor_reading": {"active_power_kw": None}}
+
+
+def _row(tbl: str, row: dict) -> dict:
+    d = ROW_DEFAULTS.get(tbl)
+    return row if not d else {**d, **row}
 
 
 class Buffer:
@@ -356,7 +366,7 @@ def flush(buf: Buffer, connect, batch: int = 500) -> int:
                 with conn:
                     with conn.cursor() as cur:
                         for _, tbl, row in rows:
-                            cur.execute(INSERT_SQL[tbl], row)
+                            cur.execute(INSERT_SQL[tbl], _row(tbl, row))
             except (psycopg2.OperationalError, psycopg2.InterfaceError):
                 raise
             except psycopg2.Error:
@@ -365,7 +375,7 @@ def flush(buf: Buffer, connect, batch: int = 500) -> int:
                     try:
                         with conn:
                             with conn.cursor() as cur:
-                                cur.execute(INSERT_SQL[tbl], row)
+                                cur.execute(INSERT_SQL[tbl], _row(tbl, row))
                     except (psycopg2.OperationalError, psycopg2.InterfaceError):
                         raise
                     except psycopg2.Error as exc:

@@ -312,3 +312,22 @@ Automated AC curtailment acts only on DR event days (top 5% of forecast evening 
 - **E-scooter charger draw:** Ather 450X/Rizta portable 450-700 W, Ather Duo home charger 700-900 W on a 6 A socket (atherenergy.com blog; bikedekho specs; Ather store lists the Duo at Rs 9,999, 700 W). Ola S1 X/Air 500 W portable, S1 Pro 750 W portable, optional 1,350 W fast charger (bikewale, carbike360). TVS iQube 650 W or 950 W portable (tvsmotor.com; a Scribd spec sheet; aftermarket 58 V 10 A unit ~580-650 W). Used: `r3_urban_ev2w` at 0.75 kW x 3 h sits inside this range; no rerun needed.
 - **Small hybrid inverter + pack (retail listings, not quotes):** 5 kW hybrid + 5.12 kWh LiFePO4 Rs 1.50-2.25 L (solaragency.in; livsol.store Rs 1,66,800 IP65 combo; Vigood Solartek Luminous combo Rs 2,24,999, 3,000 cycles). 8 kW hybrid + 10.24 kWh Rs 2,83,900 single-phase, Rs 3,42,660 three-phase (livsol.store). Standalone 8 kW 48 V hybrid inverter about Rs 1,20,750 (devsolenergy.com; the cited URL names a 5 kW product, so the model is to be checked). Used: small-village case at Rs 1,20,750 per inverter unit, up to 8 kW per unit (one per phase); pack price kept at the Rs 5,000/kWh second-life assumption.
 - **Homes per small DT:** rural domestic DTs are 16/25/63/100 kVA; utilities typically connect 25-50 homes to 25 kVA and 80-150 to 63 kVA (heavengreenenergy.com, electrical-equipment-factory.com blogs: secondary, not utility data). Used: small village of 40 homes on 25 kVA (`eval/scenarios_r3/r3_village25.yaml`); our 63 kVA/100 homes rural case sits in the quoted range.
+
+### Owner's research, 2026-12-05 (regulated returns, financing norms, market hurdle)
+
+Secondary summaries; clause numbers of the 2024 regulations not confirmed.
+- **CERC (Terms and Conditions of Tariff) Regulations 2024 (FY25-29):** base RoE 15.5% (thermal, existing transmission),
+  15% (new transmission after April 2024), 16.5% (hydro), 17% (new pumped storage) (Elara Capital / InvestmentGuruIndia
+  summary). RoE is grossed up for income tax / MAT (CERC Petition 577/TT/2025; IITK summary). December 2025 draft Second
+  Amendment: supplementary tariff for storage co-located with regulated stations, no separate headline RoE (Norton Rose).
+- **CERC RE Tariff Regulations 2024 (draft summary):** normative RoE 14% (14.5% small hydro); interest on loan = 1-year
+  SBI MCLR (6-month lookback) + 200 bp; loan tenure 15 years (12 in earlier frameworks) (IITK summary; BESCOM comments).
+- **Debt:equity 70:30** normative (KERC SRTPV order; CERC RE 2024).
+- **KERC:** normative RoE 14% on 30% equity (KERC SRTPV order; Reslink summary); working-capital interest 11.5% (SRTPV
+  order). BESCOM's own RoE/WACC for FY27 is in the KERC MYT order FY26-28: not yet read.
+- **Market:** Indian C&I solar equity IRRs 12-18% (12.1% conservative unlevered case; 23.6-27.9% at 70% debt) (Qbits
+  Energy); ~15% equity IRR as a tariff-supported benchmark (CRISIL via Waaree). C&I BESS still scaling (EY-Parthenon).
+
+Used (docs/results_r5.md section I): pre-tax equity IRR at 70:30, debt at 10.5-11.5% (SBI MCLR assumed ~8.5-9.5% + 200 bp:
+**MCLR not checked**), 7- and 10-year loans (inside the 10-year battery life, not the 15-year norm), compared with
+14-15.5% post-tax RoE grossed up at 25.17% corporate tax (= 18.7-20.7% pre-tax).

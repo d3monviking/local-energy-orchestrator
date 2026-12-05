@@ -216,3 +216,125 @@ guard otherwise), appliance DR kept in the system as a top-up, charging cap off 
 63-100 kVA rural and peri-urban DTs, where it clears the 12% hurdle today under the KERC 2026 DFPO rule; on
 urban DTs it is marginal (~12-13%) until DFPO rises. Small (25 kVA) DTs and unstressed urban DTs get the
 software only: forecasting, escalations (phase rebalancing halves rural/peri failures), DR.
+
+## I. Round 5c (2026-12-05): imbalance escalation, DT energy audit, the calibration gap, households, financing
+
+### I.1 Phase-imbalance escalation (built: `cloud/imbalance.py`)
+
+Section D assumed BESCOM rebalances phases on LEO's escalation, but no such escalation existed: the action table mapped
+`recurring_phase_imbalance` to `rebalance_phase_load` and nothing raised it (only voltage and outage cards were raised).
+Now:
+- The busbar CT reading reaches the cloud (migration 006: `sensor_reading.active_power_kw`; gateway store/service). It is
+  the phase feeder load with the battery block excluded, so the battery does not hide the imbalance.
+- Rule: per IST day, mean evening (17-23 h) load per phase; a day is imbalanced if the heaviest phase is >= 10% above the
+  three-phase mean, or >= 5% on an evening its peak runs above 90% of its rating; recurring if >= 70% of >= 10 usable
+  days in the last 14 are imbalanced with the same heaviest phase on >= 70% of those.
+- The card: heavy and light phase, kW to move, how many connections that is (from LEO's meters on that phase where it
+  has them), days over rating, severity. One card per DT while open. After BESCOM marks it resolved, LEO checks >= 5 more
+  evenings and records whether the imbalance went (`evidence.verification`), and only then can a new card be raised.
+- Checked on the modelled DTs (year of no-LEO load, 26 fortnights): fires on all three as-is DTs (rural 26/26, peri
+  26/26, urban 25/26) and rarely after rebalancing (1, 0, 2 of 26). Without the 5%-when-loaded rule it missed rural
+  (9.7% average unbalance: 2/26), which is where rebalancing helped most.
+- What has to happen physically: rural sanctioned load per phase 82/73/70 kW -> 75/75/75 (about 3 of 100 connections
+  moved at the pole), peri 132/115/104 -> 117 each (about 8 of 150). KERC SoP allows 7 days.
+- Caveat on the size of the benefit: the sweep drives both top-oil and hot-spot temperature from the heaviest phase. Top
+  oil follows the whole tank's losses, so this overstates how much imbalance ages the DT, and so the benefit of
+  rebalancing (rural 7.46 -> 3.81%, peri 6.62 -> 3.48%). The DISCOM API (`cloud/routes/discom.py`) uses the three-phase
+  mean, which understates it. Both are bounds; the model's rebalancing is also perfect (an upper bound on one visit).
+  Urban is unbalanced (1.15 max/avg) but rebalancing did not change its failures: not examined.
+
+### I.2 DT energy audit (built: `cloud/energy_audit.py`)
+
+Every LEO site is a metered DT (busbar CT per phase, every 15 min). KERC: about 50% of DTCs are metered and 40% of those
+audited. With BESCOM's billed energy per consumer for a period (new table `billed_energy`, supplied by BESCOM), LEO
+computes per phase and for the DT: CT energy (scaled up for missing intervals), billed import less export, unaccounted
+kWh and loss % (table `energy_audit`). Above 15% loss (ASSUMPTION: beyond plausible LT technical loss; BESCOM total T&D
+loss 9.3%, Hoskote 12.8%) with >= 90% CT coverage and >= 95% of consumers billed, BESCOM gets a `dt_energy_loss` card:
+which phase, how many kWh, and the time-of-day profile of the feeder load. LEO cannot name the house; the far-end
+voltage sensors can later bracket where on the line the extra load sits (not built). Per-phase figures depend on the
+register's phase for each consumer, which must be updated after a rebalancing.
+
+Value, not yet in any rupee figure: an RDSS DT meter avoided at each LEO site (cost: to find), and billing recovered
+where the gap is theft (BESCOM domestic tariff and recovery rates from DT-level audits elsewhere: to find).
+
+### I.3 The calibration gap (a limit of every result in rounds 3-5)
+
+To reproduce BESCOM's failure rates, the scenarios add "unrecorded load" (fitted; nothing published measures it). In
+energy terms it is large:
+
+| region | metered home use | unrecorded load per home (all failures thermal) | at 50% thermal | at 30% thermal |
+|---|---|---|---|---|
+| rural (63 kVA, 100 homes) | ~124 kWh/month (CLASP rural) | 178 kWh/month | 165 | 155 |
+| peri (100 kVA, 150 homes) | ~161 kWh/month (CLASP urban) | 158 | 143 | 132 |
+| urban (100 kVA, 150 homes) | ~161 kWh/month | 122 | 103 | 89 |
+
+The rural DT delivers ~298 kWh per home-month against ~124 billed: about 58% of its energy unbilled, where BESCOM reports
+9-13% T&D loss. Possible reconciliations, none tested against data:
+- the stressed DTs LEO targets are the high-loss ones (CAG found DT audits with "negative or 100% loss");
+- much of it is billed load that is simply missing from the sanctioned-load records (then it is not loss);
+- the shape: the unrecorded load runs all day (35% of its peak overnight), so it carries far more energy than an
+  evening-only load that caused the same overloads would;
+- more homes per DT, or smaller DTs, than modelled.
+The failure rate is steep in this load (rural 4.5% -> 11% for 0.162 -> 0.178), and the energy gap barely closes when
+only 30-50% of failures are thermal. **This is the first thing a pilot must measure**, and the energy audit above is
+how: CT energy against billing on real stressed DTs.
+
+### I.4 What households get
+
+Final design (pxgd), BESCOM max fee, per year:
+
+| region | DR incentives | solar rebate (Streams 1+2) | backup | everyone else |
+|---|---|---|---|---|
+| rural | Rs 0 | Rs 0 (no rooftop PV on the DT) | 5-6 critical premises pay Rs 14.6k/yr in total for backup | Rs 0 |
+| peri | Rs 0 | Rs 27,290 to the one PV home (2.5 kWp) | premises pay Rs 13.5k/yr in total | Rs 0 |
+| urban | Rs 0 | Rs 61,281 to the two PV homes (4.0, 5.8 kWp; claims Rs 1.52 L, capped by alpha x revenue) | premises pay Rs 15.9k/yr in total | Rs 0 |
+
+- **DR pays nothing in practice.** The bandit offers Rs 0 (an appeal) on 98-99% of offers: a home's cut is 0.1-0.2 kWh,
+  worth Rs 1-2, so Rs 25 never pays. In the DR-with-battery designs the old trigger never fires (pxgd: 0-22 events).
+- **The solar rebate looks wrong.** Each absorbed rooftop kWh is paid twice: Stream 1 at (feed-in + retail)/2 =
+  Rs 5.47 and Stream 2 at retail Rs 8, i.e. Rs 13.47/kWh, while the home presumably keeps its net-metering credit.
+  The peri PV home's Rs 27k/yr exceeds the value of its panel's whole output (~3,500 kWh x Rs ~7). To decide (owner):
+  pay one stream, not both. Paying only Stream 2 (Rs 8/kWh) would cut peri payouts to ~Rs 16k and urban stays at the cap.
+- What every home gets is not cash: rural failures 7.5% -> 1.2%/yr, low-voltage hours 147 -> 37 per home-year, and
+  backup on load-shedding evenings for the critical premises.
+
+### I.5 Financing: project IRR vs what an investor needs (owner's research, docs/sources.md 2026-12-05)
+
+Regulated equity returns are 14% (KERC/CERC RE) to 15.5% (CERC general) post-tax, grossed up for tax, i.e. about
+18.7-20.7% pre-tax at 25.17% corporate tax. With the 70:30 norm and debt at 10.5-11.5% (SBI MCLR + 200 bp; MCLR assumed),
+pre-tax equity IRR for pxgd at the BESCOM max fee, DFPO today (constant yearly cash, no tax, approximate):
+
+| case | project IRR | equity IRR, 7-yr loan | equity IRR, 10-yr loan |
+|---|---|---|---|
+| rural | 20.8% | 33-35% | 40-42% |
+| peri | 19.2% | 29-31% | 35-37% |
+| urban | 14.0% | 17-18% | 19-21% |
+| rural, heavy DT (seed 7) | 18.1% | 27-28% | 32-34% |
+| peri, heavy DT (seed 7) | 13.0% | 15-16% | 16-19% |
+
+A 12% project IRR gives roughly 13-16% pre-tax equity at these terms: below the regulated 14-15.5% post-tax. **A project
+IRR of about 14% is the defensible hurdle** (it reaches ~18-21% pre-tax equity). On that basis rural and peri clear it in
+the base worlds; urban (12.9% with the model's year-by-year cash flows) and the heavy peri DT (11.9%) do not today.
+
+### I.6 Overload share of failures (re-run with pxgd: `ov30_*`, `ov50_*`)
+
+No source splits BESCOM's DT failures by cause (overload vs lightning, oil, joints, theft-related faults). The ov worlds
+re-fit the hidden load so overload explains 30% or 50% of the failure rate; the rest is added back unchanged by LEO.
+pxgd, BESCOM max fee, DFPO Rs 2,000 (today):
+
+| region | thermal share | failures/yr, no LEO -> pxgd | cut | op NPV | project IRR | BESCOM keeps (op at 12%) |
+|---|---|---|---|---|---|---|
+| rural | 100% | 7.46 -> 1.20 | 84% | 7.48 L | 20.0% | 6.1 L |
+| rural | 50% | 7.63 -> 4.72 | 38% | 7.47 L | 20.0% | 6.1 L |
+| rural | 30% | 7.65 -> 6.07 | 21% | 7.54 L | 20.0% | 6.1 L |
+| peri | 100% | 6.62 -> 1.75 | 74% | 6.13 L | 18.3% | 4.7 L |
+| peri | 50% | 6.56 -> 4.49 | 32% | 6.60 L | 18.9% | 5.2 L |
+| peri | 30% | 6.59 -> 5.54 | 16% | 6.91 L | 19.3% | 5.5 L |
+| urban | 100% | 2.42 -> 1.22 | 50% | 2.05 L | 12.9% | 0.8 L |
+| urban | 50% | 2.44 -> 2.04 | 16% | 2.08 L | 12.9% | 0.8 L |
+| urban | 30% | 2.48 -> 2.32 | 6% | 0.56 L | 10.8% | -1.1 L |
+
+- The money barely depends on the share: it comes from energy, DFPO and the augmentation-deferral credit (which is
+  taken instead of failures avoided because it is larger), not from failures avoided.
+- The protection claim does: "failures fall 85%" holds only if every failure is thermal. Quote rural as 21-84% and
+  peri 16-74% fewer failures, by share. The energy audit and failure records from a pilot (cause per failure) settle it.

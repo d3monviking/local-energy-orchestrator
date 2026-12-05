@@ -32,7 +32,7 @@ import pandas as pd
 import psycopg2
 import requests
 
-from cloud import alerts, escalation, ops, webhook
+from cloud import alerts, energy_audit, escalation, imbalance, ops, webhook
 from cloud.jobs.day_ahead import has_plan, run_day_ahead, run_id_for
 from cloud.timesource import make_time_source
 
@@ -44,6 +44,7 @@ AUTO_APPROVE = os.environ.get("LEO_AUTO_APPROVE", "0") == "1"
 RETRY_S = float(os.environ.get("LEO_JOB_RETRY_S", "120"))
 ALERTS_EVERY_S = float(os.environ.get("LEO_ALERTS_EVERY_S", "10"))
 ESCALATE_EVERY_S = float(os.environ.get("LEO_ESCALATE_EVERY_S", "5"))
+IMBALANCE_EVERY_S = float(os.environ.get("LEO_IMBALANCE_EVERY_S", "900"))   # a two-week pattern: no need to look every 5 s
 WORLD = os.environ.get("LEO_WORLD", "sim.world_inputs:WorldInputs")
 APPROVE_FROM_UTC_HOUR = 18          # 23:30 IST
 
@@ -199,6 +200,20 @@ class Scheduler:
                 except Exception:
                     conn.rollback()
                     log.exception("%s escalation failed for %s", name, rid)
+        # Phase imbalance (the last two weeks of busbar CT readings) and the energy audit (a billing period) span days:
+        # checked every IMBALANCE_EVERY_S on today's run; a card stays open across days until the DISCOM resolves it.
+        today = run_id_for(now.date())
+        due = time.monotonic() - getattr(self, "_imbalance_at", -1e9) >= IMBALANCE_EVERY_S
+        if due and (runs.get(today, False) or (today not in runs and self._exists(conn, today))):
+            self._imbalance_at = time.monotonic()
+            for name, fn in (("imbalance", imbalance.escalate_imbalance), ("energy audit", energy_audit.audit_pending)):
+                try:
+                    for what, outcome in fn(conn, today, t):
+                        if outcome in ("created", "updated"):
+                            did.append(f"escalated to the DISCOM ({name}, {outcome}): {what} in {today}")
+                except Exception:
+                    conn.rollback()
+                    log.exception("%s escalation failed for %s", name, today)
         return did
 
     @staticmethod

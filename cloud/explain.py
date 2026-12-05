@@ -20,6 +20,8 @@ ACTION_TEXT = {
     "tap_change_lower": "lower the transformer tap",
     "review_inverter_settings": "review rooftop inverter voltage settings",
     "flisr_scope": "locate and isolate the upstream fault (scope attached)",
+    "rebalance_phase_load": "move connections from the heavy phase to the light one",
+    "loss_inspection": "inspect for unbilled load (energy audit attached)",
 }
 
 RUNS = {

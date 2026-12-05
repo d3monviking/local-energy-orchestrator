@@ -29,6 +29,7 @@ ACTION_BY_ISSUE = {
     "recurring_phase_imbalance": "rebalance_phase_load",
     "transformer_near_rating": "upgrade_planning",
     "outage": "flisr_scope",
+    "dt_energy_loss": "loss_inspection",      # cloud/energy_audit.py
 }
 
 # A phase violating more than this share of a day's intervals, even

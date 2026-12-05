@@ -421,7 +421,7 @@ class Gateway:
             run.controller.set_supply(up.sensor_id, up.supply_present)
         if run.day_start <= up.batch_end <= run.day_end:
             self._emit("sensor_reading", run_id=run.run_id, sensor_id=up.sensor_id, ts_end=up.batch_end,
-                       voltage_v=up.mean_voltage_v, supply_present=up.supply_present)
+                       voltage_v=up.mean_voltage_v, supply_present=up.supply_present, active_power_kw=up.active_power_kw)
 
     def _on_event(self, topic: str, payload: bytes) -> None:
         if self.ingestor is None:
