@@ -35,8 +35,8 @@ const TABS = ["Home", "Offer", "Earnings", "Usage", "Consent", "Outage", "Commun
 type Tab = (typeof TABS)[number];
 
 const ENTRY_LABEL: Record<string, string> = {
-  dr_incentive: "DR incentive", absorption_payment: "Surplus absorption",
-  discharge_rebate: "Discharge rebate", backup_fee: "Backup fee",
+  dr_incentive: "DR incentive", absorption_payment: "Solar stored (₹2/unit)",
+  discharge_rebate: "Battery rebate (old)", backup_fee: "Backup fee",
 };
 
 export default function CitizenApp() {

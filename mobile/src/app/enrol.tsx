@@ -1,6 +1,6 @@
-// Join a programme: request a pump smart plug, an AC controller or SMS
+// Join a programme: request a smart plug (pump, washer or EV) or SMS
 // offers. A request is pending until a technician installs the device.
-import { CloudOff, Droplets, Fan, Info, MessageSquare, TriangleAlert, type LucideIcon } from '@/icons';
+import { CloudOff, Droplets, Info, MessageSquare, TriangleAlert, type LucideIcon } from '@/icons';
 import { View } from 'react-native';
 
 import { useAction, useApi } from '@/api/client';
@@ -11,7 +11,6 @@ import { colors, space } from '@/theme';
 
 const PROGRAMMES: { key: Programme; icon: LucideIcon; tone: Tone }[] = [
   { key: 'pump_smart_plug', icon: Droplets, tone: 'solar' },
-  { key: 'ac_ir_blaster', icon: Fan, tone: 'primary' },
   { key: 'sms_offers', icon: MessageSquare, tone: 'primary' },
 ];
 

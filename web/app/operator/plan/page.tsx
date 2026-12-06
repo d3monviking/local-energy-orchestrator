@@ -215,6 +215,57 @@ function Legend() {
   );
 }
 
+/* ----------------------------------------------------------- price curve */
+
+type Prices = { date: string; hours: { hour_ist: number; rs_per_kwh: number }[] };
+
+function istHour(ts: string) {
+  // An interval ending at ts covers the 15 minutes before it.
+  return Number(new Date(ms(ts) - 60_000).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false })) % 24;
+}
+
+/** The day's IEX prices, hour by hour, with the hours the batteries charge
+ *  and discharge marked, so the operator can see the plan buys low and
+ *  covers the expensive evening. */
+function PriceChart({ prices, battKwh }: { prices: Prices; battKwh: number[] }) {
+  const W = 960, PL = 52, PR = 12, TOP = 18, MAIN = 150, AXIS = 22;
+  const H = TOP + MAIN + AXIS;
+  const hi = Math.max(...prices.hours.map((h) => h.rs_per_kwh)) * 1.1;
+  const slot = (W - PL - PR) / 24;
+  const y = (v: number) => TOP + MAIN - (v / hi) * MAIN;
+  const step = hi > 12 ? 4 : 2;
+  const yTicks: number[] = [];
+  for (let v = 0; v <= hi; v += step) yTicks.push(v);
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img"
+      aria-label={`IEX day-ahead price for ${prices.date}, from ₹${Math.min(...prices.hours.map((h) => h.rs_per_kwh)).toFixed(2)} to ₹${Math.max(...prices.hours.map((h) => h.rs_per_kwh)).toFixed(2)} per kWh`}>
+      {yTicks.map((v) => (
+        <g key={v}>
+          <line x1={PL} x2={W - PR} y1={y(v)} y2={y(v)} stroke="var(--leo-border)" strokeWidth={v === 0 ? 1.2 : 0.6} />
+          <text x={PL - 8} y={y(v) + 4} fontSize={12} textAnchor="end" fill="var(--leo-text-dim)">{v}</text>
+        </g>
+      ))}
+      <text x={4} y={TOP + 4} fontSize={12} fill="var(--leo-text-dim)">₹/kWh</text>
+      {prices.hours.map((h) => {
+        const b = battKwh[h.hour_ist] ?? 0;
+        const x = PL + h.hour_ist * slot + 2;
+        const w = slot - 4;
+        const top = y(h.rs_per_kwh);
+        return b > 0.05 ? (
+          <rect key={h.hour_ist} x={x} y={top} width={w} height={TOP + MAIN - top} fill="var(--leo-battery)" />
+        ) : b < -0.05 ? (
+          <rect key={h.hour_ist} x={x + 0.5} y={top} width={w - 1} height={TOP + MAIN - top} fill="rgb(63 198 198 / 0.18)" stroke="var(--leo-battery)" strokeWidth={0.8} />
+        ) : (
+          <rect key={h.hour_ist} x={x} y={top} width={w} height={TOP + MAIN - top} fill="var(--leo-panel-raised)" stroke="var(--leo-border)" strokeWidth={0.8} />
+        );
+      })}
+      {[0, 3, 6, 9, 12, 15, 18, 21].map((hr) => (
+        <text key={hr} x={PL + hr * slot} y={H - 4} fontSize={12} textAnchor="middle" fill="var(--leo-text-dim)">{String(hr).padStart(2, "0")}:00</text>
+      ))}
+    </svg>
+  );
+}
+
 /* ------------------------------------------------------------------- page */
 
 export default function PlanReview() {
@@ -229,6 +280,7 @@ export default function PlanReview() {
   const [predicted, setPredicted] = useState<PredictedEvent[]>([]);
   const [runEvents, setRunEvents] = useState<RunEvent[]>([]);
   const [dr, setDr] = useState<DrEvent[]>([]);
+  const [prices, setPrices] = useState<Prices | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -283,6 +335,39 @@ export default function PlanReview() {
     }
     return out;
   }, [plan, forecast]);
+
+  // The plan's date in IST, for the price curve. A missing date leaves the section out.
+  const planDate = plan?.[0]?.intervals.length
+    ? new Date(ms(plan[0].intervals[Math.floor(plan[0].intervals.length / 2)].ts_end)).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
+    : null;
+  useEffect(() => {
+    setPrices(null);
+    if (!planDate) return;
+    let live = true;
+    fetch(`${CLOUD_API_URL}/api/prices/${planDate}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((p) => { if (live) setPrices(p); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [planDate]);
+
+  /** Battery energy per IST hour over all phases: + discharging, − charging. */
+  const battKwh = useMemo(() => {
+    const out = new Array<number>(24).fill(0);
+    for (const p of plan ?? []) for (const iv of p.intervals) out[istHour(iv.ts_end)] += iv.setpoint_kw * 0.25;
+    return out;
+  }, [plan]);
+
+  const priceSummary = useMemo(() => {
+    if (!prices) return null;
+    let inKwh = 0, inRs = 0, outKwh = 0, outRs = 0;
+    for (const h of prices.hours) {
+      const b = battKwh[h.hour_ist];
+      if (b > 0) { outKwh += b; outRs += b * h.rs_per_kwh; }
+      if (b < 0) { inKwh -= b; inRs -= b * h.rs_per_kwh; }
+    }
+    return { inAvg: inKwh ? inRs / inKwh : null, outAvg: outKwh ? outRs / outKwh : null };
+  }, [prices, battKwh]);
 
   const summary = useMemo(() => {
     return PHASES.filter((ph) => rowsByPhase[ph]?.length).map((ph) => {
@@ -525,6 +610,27 @@ export default function PlanReview() {
               </table>
             </div>
           </section>
+
+          {/* day-ahead prices */}
+          {prices && (
+            <section aria-labelledby="prices" className="mt-10">
+              <h2 id="prices" className="text-lg font-semibold">Day-ahead prices</h2>
+              <p className="mt-1 max-w-[70ch] text-sm text-[var(--leo-text-dim)]">
+                IEX day-ahead market price for each hour of {istDate(`${prices.date}T12:00:00+05:30`, { day: "numeric", month: "long" })}, which the plan is drawn up against.
+                {priceSummary?.inAvg != null && priceSummary.outAvg != null
+                  ? ` The batteries charge at an average of ₹${priceSummary.inAvg.toFixed(2)}/kWh and discharge when power costs ₹${priceSummary.outAvg.toFixed(2)}/kWh.`
+                  : ""}
+              </p>
+              <div className="mt-3">
+                <PriceChart prices={prices} battKwh={battKwh} />
+              </div>
+              <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-[var(--leo-text-dim)]">
+                <li className="flex items-center gap-2"><span aria-hidden className="inline-block h-3 w-3 border border-[var(--leo-battery)] bg-[rgb(63_198_198/0.18)]" />Hours the batteries charge</li>
+                <li className="flex items-center gap-2"><span aria-hidden className="inline-block h-3 w-3 bg-[var(--leo-battery)]" />Hours the batteries discharge</li>
+                <li className="flex items-center gap-2"><span aria-hidden className="inline-block h-3 w-3 border border-[var(--leo-border)] bg-[var(--leo-panel-raised)]" />Batteries idle</li>
+              </ul>
+            </section>
+          )}
 
           {/* demand response */}
           {(pump || acPayload || dr.length > 0) && (

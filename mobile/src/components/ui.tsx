@@ -231,7 +231,7 @@ export function Fact({ label, value, style }: { label: string; value: string; st
 
 /** Which recorded day and moment the app is showing; tap to change. */
 export function ReplayBar() {
-  const { runId, at, lang, t, follow, following, shared } = useApp();
+  const { runId, at, lang, t, follow, following, shared, clockAt } = useApp();
   const runLabel = RUN_LABELS[runId]?.[lang] ?? runId;
   if (follow) {
     // Following the shared clock: a live dot while it plays.
@@ -248,7 +248,7 @@ export function ReplayBar() {
             <T size={11} weight={700} color={colors.onSecondary} style={{ letterSpacing: 0.6 }} lines={1}>
               {status.toUpperCase()}{following ? ` · ${runLabel}` : ''}
             </T>
-            <T size={14} weight={600} lines={1}>{following && at ? formatIst(at, lang) : runLabel}</T>
+            <T size={14} weight={600} lines={1}>{following && clockAt ? formatIst(clockAt, lang) : runLabel}</T>
           </View>
           <T size={13} weight={700} color={colors.primary}>{t('change')}</T>
         </Pressable>

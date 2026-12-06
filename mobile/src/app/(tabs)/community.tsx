@@ -1,10 +1,12 @@
-// Community: the neighbourhood's battery, what LEO has paid out, the
-// critical premises kept on backup, and what has happened today.
+// Community: the neighbourhood's battery, what every home gets (not cash),
+// what LEO has paid out, the critical premises kept on backup, and what has
+// happened today.
 import { Activity, BatteryCharging, CalendarClock, Droplets, Fan, GraduationCap, HeartPulse, PowerOff, RotateCcw,
          ShieldCheck, Store, TriangleAlert, Users, Zap, type LucideIcon } from '@/icons';
 import { View } from 'react-native';
 
 import { useApi } from '@/api/client';
+import { BENEFITS, cutPct } from '@/benefits';
 import type { Community } from '@/api/types';
 import { Card, IconBox, ListGroup, PageHeader, ReplayBar, rupees, Screen, Section, Status, T } from '@/components/ui';
 import { fill } from '@/i18n';
@@ -66,6 +68,27 @@ export default function CommunityScreen() {
                 </View>
               </Card>
             )}
+          </Section>
+
+          <Section title={t('everyHomeTitle')}>
+            <ListGroup>
+              {([
+                [ShieldCheck, fill(t('benefitFailures'), { pct: cutPct(BENEFITS.failurePctPerYear) }),
+                  fill(t('benefitFailuresBody'), { from: BENEFITS.failurePctPerYear.noLeo.toFixed(1), to: BENEFITS.failurePctPerYear.leo.toFixed(1) })],
+                [Zap, fill(t('benefitVoltage'), { pct: cutPct(BENEFITS.lowVoltageCustomerHours) }), t('benefitVoltageBody')],
+                [HeartPulse, t('benefitCritical'), fill(t('benefitCriticalBody'), { pct: BENEFITS.criticalPremisePct })],
+              ] as const).map(([Icon, title, body], i) => (
+                <View key={title} style={{ flexDirection: 'row', alignItems: 'center', gap: space.m, paddingHorizontal: space.l,
+                                           paddingVertical: space.m, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: colors.border }}>
+                  <IconBox icon={Icon} tone="success" size={40} />
+                  <View style={{ flex: 1 }}>
+                    <T size={15} weight={700}>{title}</T>
+                    <T size={13} color={colors.sub}>{body}</T>
+                  </View>
+                </View>
+              ))}
+            </ListGroup>
+            <T size={12} color={colors.sub}>{t('everyHomeNote')}</T>
           </Section>
 
           <Section title={t('togetherSoFar')}>
