@@ -12,14 +12,14 @@ export default async function RoleHeader({
   const session = await getSession();
 
   return (
-    <header className="flex items-center gap-4 border-b border-[var(--leo-border)] px-4 py-2.5">
+    <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[var(--leo-border)] px-4 py-2.5">
       <span className="whitespace-nowrap">
         <span className="font-bold tracking-tight">LEO</span>
         <span className="text-[var(--leo-text-dim)]"> · {title}</span>
       </span>
       {nav && <NavLinks nav={nav} />}
       <span className="ml-auto text-sm text-[var(--leo-text-dim)]">
-        Signed in as <span className="text-[var(--leo-text)]">{session?.name}</span>
+        <span className="hidden sm:inline">Signed in as </span><span className="text-[var(--leo-text)]">{session?.name}</span>
       </span>
       <form action={logout}>
         <button type="submit" className="text-sm rounded-md border border-[var(--leo-border)] px-3 py-1 hover:bg-[var(--leo-panel-raised)]">

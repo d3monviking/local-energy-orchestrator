@@ -34,12 +34,12 @@ export function useRunParam(allowed: string[], fallback = allowed[0]) {
 
 export default function RunSelect({ runs, value, onChange }: { runs: string[]; value: string; onChange: (r: string) => void }) {
   return (
-    <label className="flex items-center gap-2 text-sm">
-      <span className="text-[var(--leo-text-dim)]">Recording</span>
+    <label className="flex w-full min-w-0 items-center gap-2 text-sm sm:w-auto">
+      <span className="shrink-0 text-[var(--leo-text-dim)]">Recording</span>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="rounded-md border border-[var(--leo-border)] bg-[var(--leo-panel-raised)] px-2.5 py-1.5 text-sm"
+        className="min-w-0 flex-1 rounded-md border border-[var(--leo-border)] bg-[var(--leo-panel-raised)] px-2.5 py-1.5 text-sm sm:flex-none"
       >
         {runs.map((r) => (
           <option key={r} value={r}>{RUN_LABEL[r] ?? r}</option>

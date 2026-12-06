@@ -16,7 +16,7 @@ export function PageHeader({ title, description, children }: { title: string; de
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         <p className="mt-1 text-[var(--leo-text-dim)]">{description}</p>
       </div>
-      {children && <div className="flex flex-wrap items-center gap-3">{children}</div>}
+      {children && <div className="flex w-full min-w-0 flex-wrap items-center gap-3 sm:w-auto">{children}</div>}
     </header>
   );
 }

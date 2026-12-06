@@ -67,11 +67,30 @@ function relatedActions(ev: PredictedEvent, actions: ActionItem[]): ActionItem[]
   });
 }
 
+/** What happened to a predicted problem, once the replay reaches it. */
+function OutcomeLine({ ev, revealed }: { ev: Props["events"][number]; revealed: boolean }) {
+  return (
+    <p className="mt-1 text-[13px]">
+      <span className="font-medium">Outcome: </span>
+      {!revealed ? (
+        <span className="text-[var(--leo-text-dim)]">not reached yet in the replay</span>
+      ) : ev.actual ? (
+        <span>
+          happened {fmtTime(ev.actual.start)}–{fmtTime(ev.actual.end)} IST
+          {ev.actual.worst != null && <>, worst {ev.actual.worst.toFixed(0)}{ev.type === "transformer_overload" ? "%" : " V"}</>}
+        </span>
+      ) : (
+        <span className="text-[var(--leo-ok)]">avoided, it did not happen</span>
+      )}
+    </p>
+  );
+}
+
 export default function ForecastPanel({ forecast, events, actions, startTs, endTs, currentTs, leoEnabled, onSeek }: Props) {
   const now = currentTs ? ms(currentTs) : ms(startTs);
 
   return (
-    <section aria-labelledby="forecast-title" className="flex flex-col gap-3 min-h-0">
+    <section aria-labelledby="forecast-title" className="flex max-h-[28rem] flex-col gap-3 min-h-0 lg:max-h-none">
       <div>
         <h2 id="forecast-title" className="text-[15px] font-semibold">What LEO predicted</h2>
         {forecast?.issued_at ? (
@@ -84,7 +103,7 @@ export default function ForecastPanel({ forecast, events, actions, startTs, endT
       </div>
 
       {forecast && forecast.intervals.length > 0 && (
-        <div className="rounded-md border border-[var(--leo-border)] bg-[var(--leo-panel)] p-2">
+        <div>
           <p className="mb-1 text-[13px]">Transformer loading, % of its {forecast.transformer_kva ?? 100} kVA rating</p>
           <LoadingChart forecast={forecast} startTs={startTs} endTs={endTs} currentTs={currentTs} />
           <div className="flex gap-3 text-xs text-[var(--leo-text-dim)]">
@@ -94,7 +113,7 @@ export default function ForecastPanel({ forecast, events, actions, startTs, endT
         </div>
       )}
 
-      <div className="flex flex-col gap-2 overflow-y-auto min-h-0 pr-1">
+      <div className="flex flex-col overflow-y-auto min-h-0 border-t border-[var(--leo-border)] pr-1">
         {events.length === 0 && (
           <p className="text-[13px] text-[var(--leo-text-dim)]">The forecast predicted no problems for this day.</p>
         )}
@@ -106,8 +125,8 @@ export default function ForecastPanel({ forecast, events, actions, startTs, endT
           return (
             <article
               key={i}
-              className={`rounded-md border bg-[var(--leo-panel)] p-2.5 ${status === "happening now" ? "border-2" : "border-[var(--leo-border)]"}`}
-              style={status === "happening now" ? { borderColor: style.color } : undefined}
+              className="border-b border-[var(--leo-border)] px-2 py-2.5"
+              style={status === "happening now" ? { background: `${style.color}14` } : undefined}
             >
               <div className="flex items-center gap-2 text-xs">
                 <span className="rounded px-1.5 py-0.5 font-semibold" style={{ background: `${style.color}26`, color: style.text }}>
@@ -130,6 +149,12 @@ export default function ForecastPanel({ forecast, events, actions, startTs, endT
                 {ev.predicted_at && ev.type !== "unplanned_outage" && <> · known since {fmtTime(ev.predicted_at, true)}</>}
               </p>
 
+              <OutcomeLine ev={ev} revealed={revealed} />
+
+              <details className="group mt-1 text-[13px]">
+                <summary className="cursor-pointer list-none text-[var(--leo-text-dim)] hover:text-[var(--leo-text)] [&::-webkit-details-marker]:hidden">
+                  <span className="mr-1 inline-block transition-transform duration-150 group-open:rotate-90" aria-hidden>›</span>Why, and what LEO did
+                </summary>
               {ev.why.length > 0 && (
                 <ul className="mt-1.5 text-[13px] list-disc pl-4 text-[var(--leo-text-dim)]">
                   {ev.why.map((w, j) => <li key={j}>{w}</li>)}
@@ -152,19 +177,7 @@ export default function ForecastPanel({ forecast, events, actions, startTs, endT
                 )}
               </div>
 
-              <div className="mt-1.5 text-[13px]">
-                <span className="font-medium">Outcome: </span>
-                {!revealed ? (
-                  <span className="text-[var(--leo-text-dim)]">not reached yet in the replay</span>
-                ) : ev.actual ? (
-                  <span>
-                    happened {fmtTime(ev.actual.start)}–{fmtTime(ev.actual.end)} IST
-                    {ev.actual.worst != null && <>, worst {ev.actual.worst.toFixed(0)}{ev.type === "transformer_overload" ? "%" : " V"}</>}
-                  </span>
-                ) : (
-                  <span className="text-[var(--leo-ok)]">avoided, it did not happen</span>
-                )}
-              </div>
+              </details>
             </article>
           );
         })}

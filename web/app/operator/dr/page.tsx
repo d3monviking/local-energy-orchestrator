@@ -65,7 +65,7 @@ export default function DrEventsView() {
 
   return (
     <main id="main-content" className="mx-auto w-full max-w-[1180px] px-6 pb-16 pt-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-[22px] font-semibold leading-tight">Demand response</h1>
           <p className="mt-1 max-w-[72ch] text-sm text-[var(--leo-text-dim)]">
