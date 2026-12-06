@@ -31,6 +31,10 @@ RUNS = {
     "outage": {"label": "Unplanned outage", "forecast_from": "normal", "leo": True},
     "surplus": {"label": "Sunny surplus day — with LEO", "forecast_from": "surplus", "leo": True},
     "surplus_baseline": {"label": "Sunny surplus day — without LEO", "forecast_from": "surplus", "leo": False},
+    "price_day": {"label": "Ordinary day, IEX prices — with LEO", "forecast_from": "price_day", "leo": True},
+    "price_day_baseline": {"label": "Ordinary day, IEX prices — without LEO", "forecast_from": "price_day", "leo": False},
+    "night_charge": {"label": "Night-charging day — with LEO", "forecast_from": "night_charge", "leo": True},
+    "night_charge_baseline": {"label": "Night-charging day — without LEO", "forecast_from": "night_charge", "leo": False},
 }
 
 

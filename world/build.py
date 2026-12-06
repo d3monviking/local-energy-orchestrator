@@ -68,6 +68,18 @@ def _clear_existing_world(conn, dt_id: str, battery_ids: list[str]) -> None:
     first, in FK-safe order, makes every run authoritative instead.
     """
     cur = conn.cursor()
+    # Recordings, bills and consents belong to the world being replaced (its households, sensors and batteries): a
+    # rebuilt world makes them meaningless, so they go first (every table keyed by run_id, then the runs).
+    cur.execute("""SELECT c.table_name FROM information_schema.columns c
+                   JOIN information_schema.tables t ON t.table_name = c.table_name AND t.table_schema = c.table_schema
+                   WHERE c.column_name = 'run_id' AND c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
+                     AND c.table_name <> 'run'""")
+    tables = [t for (t,) in cur.fetchall()] + ["run"]
+    for table in ("billed_energy", "energy_audit", "consent"):
+        cur.execute("SELECT to_regclass(%s)", (table,))
+        if cur.fetchone()[0] is not None:
+            tables.append(table)
+    cur.execute("TRUNCATE " + ", ".join(f'"{t}"' for t in tables) + " CASCADE")
     # Break the bus table's self-referencing parent_bus_id before deleting,
     # so no row still points at another row in the same delete batch.
     cur.execute("UPDATE bus SET parent_bus_id = NULL WHERE neighbourhood_id = %s", (dt_id,))

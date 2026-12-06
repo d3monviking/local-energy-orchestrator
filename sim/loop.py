@@ -556,7 +556,10 @@ def build_true_load(feeder, scenario: dict, weather_15min: pd.DataFrame, rng: np
     if unrec > 0:
         # Unrecorded load is on the feeder (so it heats the transformer and shows on
         # the busbar sensors) but in nobody's meter, and no programme can shift it.
-        true_load = true_load + unrecorded_load_kw(feeder.household, weather_15min, unrec)
+        unrec_kw = unrecorded_load_kw(feeder.household, weather_15min, unrec)
+        true_load = true_load + unrec_kw
+        if parts is not None:   # what the meters do not see (write_meter_intervals, record_history's bills)
+            parts["unrecorded"] = pd.DataFrame(unrec_kw, index=true_load.index, columns=true_load.columns)
     pv_truth = assign_pv_truth_params(feeder.household, rng)
     lat, lon = scenario["neighbourhood"]["centroid_lat"], scenario["neighbourhood"]["centroid_lon"]
     true_pv = generate_true_pv(feeder.household, pv_truth, lat, lon, weather_15min)
@@ -693,6 +696,74 @@ def write_auto_dr_events(conn, run_id: str, summary: dict, shift_ts, ac_ts) -> N
     cur.close()
 
 
+HISTORY_DAYS = 30   # one billing month of busbar CT readings before the peak day: the energy audit's period, and the
+                    # last 14 days of it are cloud/imbalance.py's window
+
+
+def record_history(conn, feeder, scenario: dict, truth: pd.DataFrame, true_load: pd.DataFrame,
+                   true_pv: pd.DataFrame, parts: dict, plan_date, days: int = HISTORY_DAYS) -> None:
+    """The month LEO's busbar CTs have been measuring before the recorded peak day, and BESCOM's bills for it: what
+    the energy audit (cloud/energy_audit.py) and the phase-imbalance escalation (cloud/imbalance.py) read. Run 'history'.
+
+    Each phase's CT reads the feeder load on that phase (battery excluded: the block is on the LV side of the CT's
+    reference, as in run_day), the world's own load including what no meter records, with the final design's daily
+    solar-hours shift applied and the CT's ~1% error. No power flow and no gateway: nothing is controlled from these
+    readings, and the voltage channel is left empty. The bills are each home's metered net import over the month
+    (meters miss the unrecorded load), sent as BESCOM would, one row per home, period [start, plan_date)."""
+    start = plan_date - pd.Timedelta(days=days).to_pytimedelta()
+    init_run(conn, "history", True, scenario["sim"]["seed"], start,
+             f"sim/loop.py: {days} days of busbar CT readings and the month's bills before {plan_date} (audit, imbalance)")
+    cur = conn.cursor()
+    cur.execute("UPDATE run SET sim_end = %s WHERE run_id = 'history'",
+                (pd.Timestamp(plan_date, tz="UTC").to_pydatetime(),))
+    hh = feeder.household
+    phase_of = dict(zip(hh["id"], hh["phase"]))
+    bus_phase = dict(zip(hh["bus_id"], hh["phase"]))
+    busbar = {s.phase: s.id for s in feeder.sensor.itertuples() if s.placement == "busbar"}
+    pv = true_pv.reindex(index=true_load.index, columns=true_load.columns).fillna(0.0)
+    hh_net = true_load - pv                                  # what each home draws from the feeder (+) or exports (-)
+    rng = np.random.default_rng(scenario["sim"]["seed"] + 200)
+    rows = []
+    for k in range(days):
+        day = start + pd.Timedelta(days=k).to_pytimedelta()
+        day_ts = pd.date_range(pd.Timestamp(day, tz="UTC") + pd.Timedelta(minutes=15), periods=96, freq="15min")
+        net = hh_net.reindex(day_ts).fillna(0.0)
+        by_phase = {p: net[[c for c in net.columns if phase_of.get(c) == p]].sum(axis=1).to_numpy() for p in PHASES}
+        # The daily shift, slot chosen on the day's own load (the recorded days use the forecast; a month of history
+        # needs no forecast to be right to the quarter-hour).
+        adjust, _ = automated_dr(feeder, scenario, truth, day, sum(by_phase.values()), parts["shiftable"])
+        for bus, a in adjust.items():
+            by_phase[bus_phase[bus]] = by_phase[bus_phase[bus]] - a
+        for p in PHASES:
+            for i, ts in enumerate(day_ts):
+                rows.append(("history", busbar[p], ts.to_pydatetime(), None, True, "measured",
+                             round(ct_reading(float(by_phase[p][i]), rng), 3)))
+    psycopg2.extras.execute_values(cur, """INSERT INTO sensor_reading (run_id, sensor_id, ts_end, voltage_v, supply_present,
+                                           provenance, active_power_kw) VALUES %s ON CONFLICT DO NOTHING""", rows)
+    # BESCOM's bills for the month: metered net energy per home (meters do not see the unrecorded load).
+    span = pd.date_range(pd.Timestamp(start, tz="UTC") + pd.Timedelta(minutes=15), periods=96 * days, freq="15min")
+    metered = (true_load - parts.get("unrecorded", 0.0)).reindex(span).fillna(0.0)
+    m_net = metered - pv.reindex(span).fillna(0.0)
+    imp = m_net.clip(lower=0).sum() * 0.25
+    exp = (-m_net).clip(lower=0).sum() * 0.25
+    cur.execute("DELETE FROM billed_energy WHERE period_start = %s", (start,))
+    psycopg2.extras.execute_values(cur, """INSERT INTO billed_energy (household_id, period_start, period_end, import_kwh,
+                                           export_kwh, source) VALUES %s""",
+                                   [(h, start, plan_date, round(float(imp[h]), 2), round(float(exp[h]), 2), "bescom_billing")
+                                    for h in hh["id"] if h in imp.index])
+    conn.commit()
+    cur.close()
+    print(f"history: {days} days of busbar CT readings ({len(rows)} rows) and {len(hh)} bills, "
+          f"{start} - {plan_date}; CT {sum(r[6] for r in rows) * 0.25:.0f} kWh, billed net {float((imp - exp).sum()):.0f} kWh")
+
+
+# Demo days picked from the demo world's 84-day screen (eval.sweep --sweep-id demo_screen, baseline vs the final
+# design; docs/results_r5.md): the ordinary day with the most evening overload removed under prices, and the
+# night-charging day that saved the most at IEX prices.
+PRICE_DAY_DATE = "2025-11-12"
+NIGHT_CHARGE_DATE = "2026-01-13"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--plan-date", default="2026-04-27", help="the confirmed annual peak-demand day")
@@ -714,6 +785,17 @@ def main() -> None:
                          help="produce the 'surplus'/'surplus_baseline' midday-overvoltage runs")
     parser.add_argument("--surplus-date", default="2026-02-11",
                          help="sunniest light-load day (lowest midday feeder net load of the year)")
+    parser.add_argument("--price-day", action=argparse.BooleanOptionalAction, default=True,
+                        help="produce 'price_day'/'price_day_baseline': an ordinary day, the final design's IEX "
+                             "price-aware plan under the rating guard")
+    parser.add_argument("--price-date", default=PRICE_DAY_DATE, help="the ordinary price-aware demo day")
+    parser.add_argument("--night-charge", action=argparse.BooleanOptionalAction, default=True,
+                        help="produce 'night_charge'/'night_charge_baseline': a winter day whose coming night is "
+                             "cheaper than the next midday, so the block charges at night")
+    parser.add_argument("--night-date", default=NIGHT_CHARGE_DATE, help="the night-charging demo day")
+    parser.add_argument("--history", action=argparse.BooleanOptionalAction, default=True,
+                        help=f"produce 'history': {HISTORY_DAYS} days of busbar CT readings and the month's bills before "
+                             "the peak day, for the energy audit and the phase-imbalance escalation")
     args = parser.parse_args()
     plan_date = date_cls.fromisoformat(args.plan_date)
 
@@ -999,7 +1081,7 @@ def main() -> None:
         target_ts = pd.date_range(pd.Timestamp(plan_date, tz="UTC") + pd.Timedelta(minutes=15), periods=96, freq="15min")
         interval_hours = 0.25
         write_meter_intervals(
-            conn, "normal", feeder, true_load, true_pv, target_ts, accepted_reduction_kw,
+            conn, "normal", feeder, true_load - parts.get("unrecorded", 0.0), true_pv, target_ts, accepted_reduction_kw,
             (window_start, window_end), interval_hours,
             np.random.default_rng(scenario["sim"]["seed"] + 11),
         )
@@ -1052,31 +1134,43 @@ def main() -> None:
         write_dr_window_events(conn, "load_shedding", dr_result, window_start, window_end, len(accepted_reduction_kw))
         write_auto_dr_events(conn, "load_shedding", auto_summary, approval_ts, window_start)
 
-    if args.surplus:
-        # §14 "Midday overvoltage": a sunny, light-load day where rooftop PV
-        # exports into the feeder. No DR here — LEO's DR engine only does
-        # evening reduction offers; the architecture's load-shift-into-midday
-        # offers aren't built.
-        surplus_date = date_cls.fromisoformat(args.surplus_date)
-        surplus_run_time = pd.Timestamp(surplus_date, tz="UTC") - pd.Timedelta(hours=10)
-        print(f"\n=== midday-surplus day {surplus_date} ('surplus' / 'surplus_baseline') ===")
-        surplus_artifacts: dict = {}
-        surplus_plans = run_day_ahead_plan(
-            feeder, scenario["battery_blocks"], inputs, surplus_date, surplus_run_time, run_id="surplus",
+    def record_pair(run_id: str, day, note: str) -> None:
+        """A day planned and run with LEO (`run_id`) and the same day with the battery off (`run_id`_baseline). The
+        plan is the final design's (prices, guard, peak-day rule, night charging) and the solar-hours shift runs; no
+        SMS DR event (it rarely fires in the final design; the peak day carries the one recorded event)."""
+        run_time = pd.Timestamp(day, tz="UTC") - pd.Timedelta(hours=10)
+        print(f"\n=== {note}, {day} ('{run_id}' / '{run_id}_baseline') ===")
+        artifacts: dict = {}
+        day_plans = run_day_ahead_plan(
+            feeder, scenario["battery_blocks"], inputs, day, run_time, run_id=run_id,
             v_limit_pct=nb["v_limit_pct"], nominal_v_ln=nb["nominal_v_ln"], transformer_kva=nb["transformer_kva"],
             gross_load_history_by_phase=gross_history, static_features_by_phase=static_features,
-            holidays_set=holidays_set, festivals_set=set(), artifacts=surplus_artifacts,
+            holidays_set=holidays_set, festivals_set=set(), artifacts=artifacts,
         )
-        init_run(conn, "surplus", True, seed, surplus_date,
-                 "sim/loop.py recorded run: sunny low-demand day, midday PV export")
-        persist_forecast(conn, "surplus", surplus_artifacts, nb["dt_id"])
-        sfc = sum(np.array(surplus_plans[p]["forecast_p50_kw"]) for p in PHASES)
-        s_adjust, s_summary = automated_dr(feeder, scenario, truth, surplus_date, sfc, parts["shiftable"])
-        record_day("surplus", True, surplus_date, surplus_plans, {}, load_adjust=s_adjust, forecast_run_id="surplus")
-        write_auto_dr_events(conn, "surplus", s_summary, surplus_run_time + pd.Timedelta(hours=4), None)
-        init_run(conn, "surplus_baseline", False, seed, surplus_date,
-                 "sim/loop.py recorded run: sunny low-demand day, battery disabled")
-        record_day("surplus_baseline", False, surplus_date, None, {}, forecast_run_id="surplus")
+        c = day_plans[PHASES[0]]["controls"]
+        print(f"plan: peak day {c.get('peak_day')}, guard {day_plans[PHASES[0]].get('limit_kw')}, night charge "
+              f"{sum(day_plans[p]['controls'].get('night_charge_kwh', 0) for p in PHASES):.1f} kWh; {c.get('notes')}")
+        init_run(conn, run_id, True, seed, day, f"sim/loop.py recorded run: {note}")
+        persist_forecast(conn, run_id, artifacts, nb["dt_id"])
+        fc = sum(np.array(day_plans[p]["forecast_p50_kw"]) for p in PHASES)
+        adjust, summary = automated_dr(feeder, scenario, truth, day, fc, parts["shiftable"])
+        record_day(run_id, True, day, day_plans, {}, load_adjust=adjust, forecast_run_id=run_id)
+        write_auto_dr_events(conn, run_id, summary, run_time + pd.Timedelta(hours=4), None)
+        init_run(conn, f"{run_id}_baseline", False, seed, day, f"sim/loop.py recorded run: {note}, battery disabled")
+        record_day(f"{run_id}_baseline", False, day, None, {}, forecast_run_id=run_id)
+
+    if args.surplus:
+        # §14 "Midday overvoltage": a sunny, light-load day where rooftop PV exports into the feeder.
+        record_pair("surplus", date_cls.fromisoformat(args.surplus_date), "sunny low-demand day, midday PV export")
+    if args.price_day:
+        record_pair("price_day", date_cls.fromisoformat(args.price_date),
+                    "ordinary day: IEX price-aware plan under the rating guard")
+    if args.night_charge:
+        record_pair("night_charge", date_cls.fromisoformat(args.night_date),
+                    "winter day: the coming night is cheaper than the next midday, the block charges at night")
+
+    if args.history:
+        record_history(conn, feeder, scenario, truth, true_load, true_pv, parts, plan_date)
 
     # Tell households about what was just recorded: the alert job reads the
     # events above and sends each household its message (cloud/alerts.py).

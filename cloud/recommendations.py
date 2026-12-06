@@ -234,7 +234,7 @@ if __name__ == "__main__":
     nominal_v_ln = float(_cur.fetchone()[0])  # 250 in this scenario; a hardcoded 230 mislabelled undervoltage as overvoltage
     _cur.close()
 
-    for run_id in ("normal", "outage", "load_shedding", "surplus"):
+    for run_id in ("normal", "outage", "load_shedding", "surplus", "price_day", "night_charge"):
         cur = conn.cursor()
         cur.execute("DELETE FROM recommendation WHERE run_id = %s", (run_id,))
         conn.commit()
@@ -245,7 +245,7 @@ if __name__ == "__main__":
     existing = {r[0] for r in cur.fetchall()}
     cur.close()
 
-    for run_id in ("normal", "surplus"):
+    for run_id in ("normal", "surplus", "price_day", "night_charge"):
         if run_id not in existing:
             continue
         residual = recommend_residual_violations(conn, run_id, dt_id, nominal_v_ln)
@@ -260,5 +260,20 @@ if __name__ == "__main__":
         outage_recs = recommend_outage_scope(conn, run_id, dt_id)
         print(f"outage recommendations from {run_id!r}: {len(outage_recs)}")
         write_recommendations(conn, outage_recs, run_id)
+
+    # The month of busbar CT readings and bills before the peak day (sim/loop.py record_history): LEO's phase-imbalance
+    # escalation and the DT energy audit, as their scheduled jobs would have run them the morning of the peak day. The
+    # cards go with the peak day's run, so the DISCOM console shows them there.
+    if "history" in existing and "normal" in existing:
+        from cloud import energy_audit, imbalance
+        cur = conn.cursor()
+        cur.execute("SELECT sim_start FROM run WHERE run_id = 'normal'")
+        morning = cur.fetchone()[0]
+        cur.execute("DELETE FROM energy_audit WHERE period_end <= %s", (morning.date(),))   # recomputed below
+        conn.commit()
+        cur.close()
+        for name, fn in (("phase imbalance", imbalance.escalate_imbalance), ("energy audit", energy_audit.audit_pending)):
+            for what, outcome in fn(conn, "normal", morning):
+                print(f"{name}: {what} -> {outcome}")
 
     conn.close()
