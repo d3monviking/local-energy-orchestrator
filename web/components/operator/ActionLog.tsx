@@ -32,6 +32,8 @@ export default function ActionLog({ items, currentTs, startTs, playing, onSeek }
   items: ActionItem[]; currentTs: string | null; startTs: string; playing: boolean; onSeek: (ts: string) => void;
 }) {
   const [filter, setFilter] = useState("all");
+  // One entry is open at a time: the one last selected, else the one happening now.
+  const [openKey, setOpenKey] = useState<string | null>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
   const now = currentTs ? ms(currentTs) : ms(startTs);
   const matched = useMemo(() => items.filter(FILTERS.find((f) => f.key === filter)!.match), [items, filter]);
@@ -48,7 +50,7 @@ export default function ActionLog({ items, currentTs, startTs, playing, onSeek }
     <section aria-labelledby="action-log-title" className="flex max-h-[28rem] min-h-0 flex-col gap-2 lg:h-full lg:max-h-none">
       <div>
         <h2 id="action-log-title" className="text-[15px] font-semibold">What LEO did, and why</h2>
-        <p className="text-[13px] text-[var(--leo-text-dim)]">Select an entry to move the replay to that moment.</p>
+        <p className="text-[13px] text-[var(--leo-text-dim)]">Select an entry to see why, and to move the replay to that moment.</p>
       </div>
       <div role="group" aria-label="Show" className="-mx-1 flex shrink-0 gap-1 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
         {FILTERS.map((f) => (
@@ -67,10 +69,12 @@ export default function ActionLog({ items, currentTs, startTs, playing, onSeek }
           const state = t > now ? "upcoming" : now <= end && a.end ? "now" : "done";
           const beforeDay = t < ms(startTs);
           const alert = a.severity === "bad" || a.severity === "warn";
+          const key = `${a.ts}|${a.title}`;
+          const open = openKey === key || (openKey === null && state === "now");
           return (
             <li key={i} className={`border-b border-[var(--leo-border)] ${state === "now"
               ? "bg-[rgb(59_169_255/0.08)]" : state === "upcoming" ? "opacity-60" : ""}`}>
-              <button type="button" onClick={() => onSeek(beforeDay ? startTs : a.ts)}
+              <button type="button" aria-expanded={open} onClick={() => { setOpenKey(open ? "" : key); onSeek(beforeDay ? startTs : a.ts); }}
                 aria-label={`${a.title}, ${fmtTime(a.ts, beforeDay)} IST. Move the replay here.`}
                 className="w-full px-2 pb-2 pt-2 text-left hover:bg-[var(--leo-panel-raised)]">
                 <span className="flex items-center gap-2 text-xs text-[var(--leo-text-dim)]">
@@ -86,10 +90,10 @@ export default function ActionLog({ items, currentTs, startTs, playing, onSeek }
                   {alert && <span aria-hidden className={a.severity === "bad" ? "font-bold text-[var(--leo-bad)]" : "font-bold text-[var(--leo-warn)]"}>!</span>}
                   <span className={a.severity === "bad" ? "text-[var(--leo-bad)]" : a.severity === "warn" ? "text-[var(--leo-warn)]" : ""}>{a.title}</span>
                 </span>
-                {a.detail && <span className="mt-0.5 block text-[13px] text-[var(--leo-text-dim)]">{a.detail}</span>}
-                {a.reason && <span className="mt-0.5 block text-[13px]"><span className="text-[var(--leo-text-dim)]">Why: </span>{a.reason}</span>}
+                {open && a.detail && <span className="mt-0.5 block text-[13px] text-[var(--leo-text-dim)]">{a.detail}</span>}
+                {open && a.reason && <span className="mt-0.5 block text-[13px]"><span className="text-[var(--leo-text-dim)]">Why: </span>{a.reason}</span>}
               </button>
-              {a.link && (
+              {open && a.link && (
                 <Link href={a.link} className="mb-1.5 ml-2.5 inline-block text-[13px] text-[var(--leo-accent)] hover:underline">
                   Details
                 </Link>

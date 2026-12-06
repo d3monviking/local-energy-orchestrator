@@ -33,8 +33,9 @@ const STUB_USERS: Record<string, { password: string; session: Session }> = {
 };
 
 export function checkCredentials(username: string, password: string): Session | null {
-  const user = STUB_USERS[username];
-  if (!user || user.password !== password) return null;
+  // Usernames ignore case and stray spaces ("DISCOM", "Discom " from a phone keyboard).
+  const user = STUB_USERS[username.trim().toLowerCase()];
+  if (!user || user.password !== password.trim()) return null;
   return user.session;
 }
 
@@ -55,6 +56,15 @@ export function sessionCookie(session: Session): { name: string; value: string }
 
 export function sessionCookieName(): string {
   return COOKIE_NAME;
+}
+
+/** Where each role lands after signing in. */
+export const ROLE_HOME: Record<Role, string> = { operator: "/operator", discom: "/discom", household: "/citizen" };
+
+/** After sign-in: back to the page that sent you here if your role may open it, else your own console. */
+export function landingFor(session: Session, next: string): string {
+  const safe = next.startsWith("/") && !next.startsWith("//") ? next : "/";
+  return roleForRoute(safe) === session.role ? safe : ROLE_HOME[session.role];
 }
 
 export function roleForRoute(pathname: string): Role | null {

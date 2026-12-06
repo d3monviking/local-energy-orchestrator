@@ -149,6 +149,15 @@ function Rows({ rows, total }: { rows: [string, string, boolean?][]; total?: [st
   );
 }
 
+/** The final design on DTs whose phases BESCOM rebalanced first, after LEO's
+ *  imbalance card (docs/results_r5.md J.10, 2026-12-06). Not in final_design.json
+ *  yet; "as found" figures there are the main ones. NPV and BESCOM's share in Rs. */
+const REBALANCED: Record<string, { failures: { no_leo: number; leo: number }; npv_rs: number; irr_pct: number; bescom_keeps_rs: number }> = {
+  rural: { failures: { no_leo: 3.81, leo: 0.85 }, npv_rs: 779_000, irr_pct: 20.3, bescom_keeps_rs: 638_000 },
+  peri: { failures: { no_leo: 3.59, leo: 1.40 }, npv_rs: 867_000, irr_pct: 21.3, bescom_keeps_rs: 725_000 },
+  urban: { failures: { no_leo: 2.60, leo: 1.48 }, npv_rs: 817_000, irr_pct: 20.7, bescom_keeps_rs: 674_000 },
+};
+
 export default function ImpactReport() {
   const [data, setData] = useState<FinalDesign | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -231,6 +240,43 @@ export default function ImpactReport() {
           <Kpi title="Transformer and line losses" pair={rel.dt_and_lt_losses_kwh_per_year} unit="kWh/yr" />
         </div>
       </section>
+
+      {REBALANCED[regionKey] && (() => {
+        const rb = REBALANCED[regionKey];
+        return (
+          <section>
+            <h2 className="text-base font-semibold">If BESCOM rebalances the phases first</h2>
+            <p className={`mt-1 mb-3 max-w-[80ch] text-sm ${dim}`}>
+              LEO&apos;s imbalance card asks BESCOM to move load between phases. Done before the battery goes in,
+              {regionKey === "urban" ? " it does not help this setting." : " it halves failures on its own and LEO cuts the rest."} The money hardly moves, so the case does not depend on it.
+            </p>
+            <div className="overflow-x-auto rounded-lg border border-[var(--leo-border)] bg-[var(--leo-panel)]">
+              <table className="leo-table min-w-[520px]">
+                <thead>
+                  <tr><th>Per transformer</th><th className="text-right">Phases as found</th><th className="text-right">Rebalanced first</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Failure chance a year, without → with LEO</td>
+                    <td className="text-right">{num(rel.dt_failure_pct_per_year.no_leo, 2)}% → {num(rel.dt_failure_pct_per_year.leo, 2)}%</td>
+                    <td className="text-right font-medium text-[var(--leo-ok)]">{num(rb.failures.no_leo, 2)}% → {num(rb.failures.leo, 2)}%</td>
+                  </tr>
+                  <tr>
+                    <td>Operator NPV and IRR</td>
+                    <td className="text-right">{rs(o.npv_rs)}, {num(o.irr_pct, 1)}%</td>
+                    <td className="text-right">{rs(rb.npv_rs)}, {num(rb.irr_pct, 1)}%</td>
+                  </tr>
+                  <tr>
+                    <td>BESCOM keeps over {years} years, operator at 12%</td>
+                    <td className="text-right">{rs(b.keeps_npv_if_operator_needs_12pct_rs)}</td>
+                    <td className="text-right">{rs(rb.bescom_keeps_rs)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+      })()}
 
       <section>
         <h2 className="mb-3 text-base font-semibold">Who gains what, per transformer</h2>

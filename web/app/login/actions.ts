@@ -2,7 +2,7 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { checkCredentials, sessionCookie } from "@/lib/auth";
+import { checkCredentials, landingFor, sessionCookie } from "@/lib/auth";
 
 export async function login(formData: FormData): Promise<void> {
   const username = String(formData.get("username") ?? "");
@@ -17,7 +17,7 @@ export async function login(formData: FormData): Promise<void> {
   const { name, value } = sessionCookie(session);
   const store = await cookies();
   store.set(name, value, { httpOnly: true, sameSite: "lax", path: "/" });
-  redirect(next);
+  redirect(landingFor(session, next));
 }
 
 export async function logout(): Promise<void> {
