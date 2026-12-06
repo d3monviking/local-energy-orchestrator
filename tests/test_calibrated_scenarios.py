@@ -14,7 +14,8 @@ from world.weather import fetch_scenario_weather, to_15min
 
 ROOT = Path(__file__).resolve().parent.parent
 # sha256[:16] of the rounded true-load matrix, computed on the commit before the additions
-LEGACY = {"scenario.yaml": "847bad97802675db", "scenario_urban.yaml": "d9811f8fea3ee774"}
+LEGACY = {"scenario_demo_v1.yaml": "847bad97802675db",  # the pre-2026-12-06 scenario.yaml
+          "scenario_urban.yaml": "d9811f8fea3ee774"}
 
 
 def _world(name):

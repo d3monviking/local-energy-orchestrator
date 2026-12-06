@@ -1,3 +1,12 @@
+# THE DEMO WORLD (2026-12-06): the calibrated peri-urban world the headline figures use (scenario_calibrated_r3.yaml,
+# docs/results_r5.md) with one change: 25% of homes have rooftop solar instead of 0.5% (the results' pv25 variant,
+# eval/scenarios_r3/r3_peri_pv25.yaml), so the recording can show solar homes paid Rs 2/unit and a midday-surplus day.
+# Everything else (appliance mix with washers and EVs, pump habits, unrecorded load, the final design's 30% smart-plug
+# share) is the figure world's. The earlier, uncalibrated demo world is scenario_demo_v1.yaml.
+# ROUND 3 (2026-12-03): CLASP pump ownership, per-home pump habit, PM Surya Ghar rooftop share, IGC AC trial;
+# unrecorded load re-fitted to the failure target.
+# CALIBRATED variant of scenario.yaml (every changed parameter is cited or labelled an assumption in
+# docs/sources.md). scenario.yaml is kept unchanged so earlier results stay reproducible.
 # World-builder configuration. Read by world/build.py.
 # Section 7.1 / §9.2 of the Build Specification.
 
@@ -13,17 +22,38 @@ neighbourhood:
   v_limit_pct: 6.0       # (verify) Karnataka supply code
 
 households:
-  count: 150   # raised from 60: models a DT that outgrew its original sizing via
-               # organic consumer growth without augmentation. 120 got within 0.5%
-               # of the voltage limit at the year's peak demand; 150 (near the max
-               # the cached OSM extract's 186 buildings support) reliably crosses it.
+  count: 150   # a stressed DT: more homes than its rating was sized for (kept from scenario.yaml)
+  # Per-home load: base_load_frac scales the sanctioned-load share used for the
+  # lighting/fan/TV/misc base load. FITTED so that households average the CLASP
+  # 2024 urban survey figure, 161 kWh/month (fitted 161.2), irrigation pumps
+  # excluded. The CLASP rural figure (124) is not reachable: the other
+  # components (fridge, coolers, 10% small businesses) already total ~154 with
+  # zero base load. See docs/sources.md "Calibrated scenarios".
+  base_load_frac: [0.01, 0.025]
+  # Load on the feeder that is in nobody's meter (unauthorised connections,
+  # load added without a diversity check: CEA O&M guidelines p.30). A FITTED
+  # ASSUMPTION: nothing published measures it. Set so the modelled baseline
+  # failure rate sits near BESCOM's reported 6.5-8%.
+  unrecorded_load_frac: 0.146  # FITTED round 3 on the sweep baseline (fit_peri_*): 0.135: 3.75%, 0.143: 5.66%, 0.151: 8.62%/yr; target BESCOM Hosakote 6.55%
+  # Sump-to-overhead-tank pump (owner's research 2026-12-03, Bengaluru installer guides): 0.5-1 HP,
+  # about 15-35 min a run (1,000 L tank at ~32 L/min), twice a day; ~0.5-0.75 kWh/day.
+  # Start times ASSUMPTION (no measured timing found): morning 05:30-08:30, evening 17:00-20:30 IST, per home.
+  pump:
+    rating_kw: 0.75
+    minutes: [15, 35]
+    am_start_ist: [5.5, 8.5]
+    pm_start_ist: [17.0, 20.5]
   shares:
-    has_pv: 0.25
-    has_ac: 0.20
-    has_cooler: 0.35
-    has_pump: 0.15
-    has_inverter: 0.10
-    is_business: 0.10
+    has_pv: 0.25          # DEMO: 25% rooftop solar (the results' pv25 sensitivity); calibrated value 0.005 (PM Surya Ghar, Bengaluru Rural)
+    has_ac: 0.10          # ASSUMPTION below CLASP's 17% urban figure
+    has_cooler: 0.35      # unchanged (unsourced)
+    has_pump: 0.12        # CLASP 2024: water pump ownership 12% overall
+    has_inverter: 0.10    # unchanged (unsourced)
+    is_business: 0.10     # unchanged (unsourced)
+    has_geyser: 0.06      # CLASP 2024, all households
+    has_washer: 0.22      # CLASP 2024
+    has_ev: 0.02          # ASSUMPTION (no verified local figure)
+    has_irrigation: 0.0   # round 3: IP sets sit on their own DTs (the 10% was the statewide IP-set:home ratio, not a DT mix); with them and no rooftop PV the DT overloads mostly at midday. Hidden load stays in unrecorded_load_frac
 
 battery_blocks:
   - {phase: R, capacity_kwh: 60, power_kw: 15}
@@ -67,12 +97,13 @@ load_shedding:
 # opt-in, opt-out per event. (verify all) against Indian smart-AC / DR pilots.
 smart_dr:
   pump_relay_share: 0.7        # of pump owners enrolled: pump moved from 18-19 IST to LEO's midday window
-  ac_controller_share: 0.6     # of AC owners enrolled: AC cycled down on DFPO event days
-  ac_curtail_frac: 0.6         # AC duty cut during an event (cycles to 40%)
+  ac_controller_share: 0.48       # TPDDL BDR pilot: 48% of enrolled took part per event; IGC trial sign-up was ~1% of invited (sensitivity run)
+  ac_curtail_frac: 0.6          # IGC smart-switch trial (Delhi/Mumbai homes): 60-69% appliance-level cut during events
   precool_frac: 0.3            # share of curtailed energy spent pre-cooling in the 2 h before
   rebound_frac: 0.2            # share consumed in the 2 h after
-  ac_event_payment_rs: 75      # flat, per event, per participating home
-  override_prob: 0.10          # household overrides an AC event
+  ac_event_payment_rs: 75      # not used when ac_payment_rs_per_kwh is set
+  ac_payment_rs_per_kwh: 6     # IGC trial lowest arm (= wholesale price); response did not rise with the reward
+  override_prob: 0.20          # IGC trial: 16-23% of events overridden
   pump_override_prob: 0.05     # household runs the pump at the usual time anyway
   shift_window_ist: [10, 15]   # LEO picks the 1-hour slot with the most forecast solar surplus
-  solar_shift_share: 0.3      # of pump / washer / EV owners with a free smart plug: evening run moved to LEO's 2-h midday slot (final design)
+  solar_shift_share: 0.3       # ASSUMPTION (verify): homes with a pump, washer or EV that take a smart plug / timer for the daily solar-hours shift

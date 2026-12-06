@@ -176,7 +176,12 @@ Every LEO decision in a recorded run is made by the running edge gateway (`gatew
 | **Peak day, 27 Apr** — with and without LEO | The year's highest-demand day: forecast, plan (a forecast peak day, so plain peak shave), the solar-hours shift of plug homes' pump / washer / EV load, SMS offers, live correction, night charging if the night is cheaper, escalations |
 | **Announced load shedding** | DISCOM notice at 14:00 → Pre-outage → cut 19:40–21:10 → backup for 6 critical premises → staggered restoration |
 | **Unplanned outage** | Upstream fault at 19:40 with no warning: detection from sensors, backup from remaining charge |
-| **Sunny surplus day, 11 Feb** — with and without LEO | Midday overvoltage from rooftop solar; batteries soak up the surplus; an ordinary day, so the plan follows IEX prices under the rating guard |
+| **Sunny surplus day, 11 Feb** — with and without LEO | The year's biggest rooftop export: batteries store it at midday (solar homes paid Rs 2/unit) and give it back in the evening; an ordinary day, so the plan follows IEX prices under the rating guard |
+| **Ordinary day on IEX prices, 12 Nov** — with and without LEO | The final design's price-aware plan: charge in the cheapest hours, discharge in the dearest, the rating guard holding each phase under its rating |
+| **Night-charging day, 13 Jan** — with and without LEO | A winter day whose coming night is cheaper than the next midday: the batteries buy part of their charge at night |
+| *history* (not a replay) | The 30 days of busbar CT readings and BESCOM bills before the peak day: input to the energy audit and the phase-imbalance escalation, whose cards appear on the peak day |
+
+The recorded world (`scenario.yaml`) is the calibrated peri-urban world the headline figures use (`scenario_calibrated_r3.yaml`) with 25% rooftop solar instead of 0.5% (the results' pv25 variant), so the recording can show solar payments. The earlier, uncalibrated demo world is `scenario_demo_v1.yaml`.
 
 ### Operator console (`/operator`)
 
@@ -397,7 +402,7 @@ pip install -r requirements.txt
 
 export POSTGRES_PORT=5433
 python -m world.build                         # neighbourhood, households, sensors, batteries → Postgres
-python -m sim.loop                            # records all six scenarios through the gateway (needs the stack up)
+python -m sim.loop                            # records every scenario (peak day, outages, sunny, price, night charging) and the CT history (needs the stack up)
 # python -m sim.loop --offline                # also records "offline": the peak day with the gateway's cloud link cut mid-peak
 python -m cloud.settlement.run_settlement     # next-morning settlement for the peak day
 python -m cloud.recommendations               # DISCOM recommendations
