@@ -9,12 +9,14 @@ const fmtHM = (t: number) =>
 
 /** A day on an IST axis: several labelled lines, reference lines, and a read-out on hover. */
 export default function DayChart({
-  series, t0, t1, yMin, yMax, yStep, unit, refs = [], height = 220, label, nowT = null,
+  series, t0, t1, yMin, yMax, yStep, unit, refs = [], height = 220, label, nowT = null, gap,
 }: {
   series: Series[]; t0: number; t1: number; yMin: number; yMax: number; yStep: number; unit: string;
   refs?: { v: number; label: string }[]; height?: number; label: string;
   /** The shared replay's now: points after it are hidden and a cursor is drawn. */
   nowT?: number | null;
+  /** Shade where series `from` runs above series `to` (e.g. the load LEO took off). */
+  gap?: { from: string; to: string; color: string; label?: string };
 }) {
   const [hoverT, setHoverT] = useState<number | null>(null);
   const ref = useRef<SVGSVGElement>(null);
@@ -31,15 +33,50 @@ export default function DayChart({
   const yTicks: number[] = [];
   for (let v = Math.ceil(yMin / yStep) * yStep; v <= yMax + 1e-9; v += yStep) yTicks.push(v);
 
+  /** The value of a series at time t, interpolated between its two neighbouring points. */
+  const valueAt = (s: Series, t: number): number | null => {
+    let prev: { t: number; v: number | null } | null = null;
+    for (const p of s.points) {
+      if (p.t === t) return p.v;
+      if (p.t > t) return prev?.v == null || p.v == null ? null : prev.v + ((p.v - prev.v) * (t - prev.t)) / (p.t - prev.t);
+      prev = p;
+    }
+    return null;
+  };
+
+  // A line stops at the replay's now, finishing the segment it is part way through.
   const path = (s: Series) => {
     let d = "", pen = false;
+    let prev: { t: number; v: number } | null = null;
     for (const p of s.points) {
-      if (p.v == null || (nowT != null && p.t > nowT)) { pen = false; continue; }
+      if (nowT != null && p.t > nowT) {
+        if (pen && prev && p.v != null) d += `L${x(nowT).toFixed(1)},${y(prev.v + ((p.v - prev.v) * (nowT - prev.t)) / (p.t - prev.t)).toFixed(1)}`;
+        break;
+      }
+      if (p.v == null) { pen = false; prev = null; continue; }
       d += `${pen ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`;
       pen = true;
+      prev = { t: p.t, v: p.v };
     }
     return d;
   };
+
+  const gapPath = (() => {
+    const a = gap && series.find((s) => s.key === gap.from), b = gap && series.find((s) => s.key === gap.to);
+    if (!a || !b) return "";
+    const end = nowT ?? Infinity;
+    const ts = a.points.map((p) => p.t).filter((t) => t <= end);
+    if (nowT != null && nowT > (ts.at(-1) ?? Infinity)) ts.push(nowT);
+    const top: string[] = [], bottom: string[] = [];
+    for (const t of ts) {
+      const va = valueAt(a, t), vb = valueAt(b, t);
+      if (va == null || vb == null) continue;
+      top.push(`${x(t).toFixed(1)},${y(va).toFixed(1)}`);
+      bottom.unshift(`${x(t).toFixed(1)},${y(Math.min(va, vb)).toFixed(1)}`);
+    }
+    return top.length > 1 ? `M${top.join("L")}L${bottom.join("L")}Z` : "";
+  })();
+  const showNow = nowT != null && nowT >= t0 && nowT <= t1;
 
   const nearest = (s: Series, t: number) => {
     let best: { t: number; v: number | null } | null = null;
@@ -70,7 +107,7 @@ export default function DayChart({
           <>
             {series.map((s) => (
               <span key={s.key} className="flex items-center gap-1.5">
-                <svg width="20" height="8" aria-hidden><line x1="0" x2="20" y1="4" y2="4" stroke={s.color} strokeWidth="2.5" strokeDasharray={s.dash} /></svg>
+                <svg width="20" height="8" aria-hidden><line x1="0" x2="20" y1="4" y2="4" style={{ stroke: s.color }} strokeWidth="2.5" strokeDasharray={s.dash} /></svg>
                 {s.label}
               </span>
             ))}
@@ -82,25 +119,35 @@ export default function DayChart({
         onMouseMove={onMove} onMouseLeave={() => setHoverT(null)}>
         {yTicks.map((v) => (
           <g key={v}>
-            <line x1={PL} x2={W - PR} y1={y(v)} y2={y(v)} stroke="#26323f" strokeWidth={0.6} />
-            <text x={PL - 8} y={y(v) + 4} fontSize={12} textAnchor="end" fill="#93a1b0">{v}</text>
+            <line x1={PL} x2={W - PR} y1={y(v)} y2={y(v)} style={{ stroke: "var(--leo-border)" }} strokeWidth={0.6} />
+            <text x={PL - 8} y={y(v) + 4} fontSize={12} textAnchor="end" style={{ fill: "var(--leo-text-dim)" }}>{v}</text>
           </g>
         ))}
-        <text x={PL - 8} y={12} fontSize={12} textAnchor="end" fill="#93a1b0">{unit}</text>
+        <text x={PL - 8} y={12} fontSize={12} textAnchor="end" style={{ fill: "var(--leo-text-dim)" }}>{unit}</text>
         {refs.map((r) => (
           <g key={r.label}>
-            <line x1={PL} x2={W - PR} y1={y(r.v)} y2={y(r.v)} stroke="#e0473e" strokeWidth={1.2} strokeDasharray="6 4" />
-            <text x={W - PR - 4} y={y(r.v) - 5} fontSize={12} textAnchor="end" fill="#ff8a82">{r.label}</text>
+            <line x1={PL} x2={W - PR} y1={y(r.v)} y2={y(r.v)} style={{ stroke: "var(--leo-bad-fill)" }} strokeWidth={1.2} strokeDasharray="6 4" />
+            <text x={W - PR - 4} y={y(r.v) - 5} fontSize={12} textAnchor="end" style={{ fill: "var(--leo-chart-ref)" }}>{r.label}</text>
           </g>
         ))}
+        {gapPath && <path d={gapPath} style={{ fill: gap!.color }} opacity={0.16} />}
         {series.map((s) => (
-          <path key={s.key} d={path(s)} fill="none" stroke={s.color} strokeWidth={2} strokeDasharray={s.dash} strokeLinejoin="round" />
+          <path key={s.key} d={path(s)} fill="none" style={{ stroke: s.color }} strokeWidth={2} strokeDasharray={s.dash} strokeLinejoin="round" />
         ))}
         {ticks.map((t) => (
-          <text key={t} x={x(t)} y={H - 4} fontSize={12} textAnchor="middle" fill="#93a1b0">{fmtHM(t)}</text>
+          <text key={t} x={x(t)} y={H - 4} fontSize={12} textAnchor="middle" style={{ fill: "var(--leo-text-dim)" }}>{fmtHM(t)}</text>
         ))}
-        {nowT != null && nowT >= t0 && nowT <= t1 && <line x1={x(nowT)} x2={x(nowT)} y1={TOP} y2={TOP + MAIN} stroke="#2fbf71" strokeWidth={1.5} />}
-        {hoverT != null && <line x1={x(hoverT)} x2={x(hoverT)} y1={TOP} y2={TOP + MAIN} stroke="#7cc4ff" />}
+        {showNow && (
+          <g>
+            <line x1={x(nowT!)} x2={x(nowT!)} y1={TOP} y2={TOP + MAIN} style={{ stroke: "var(--leo-text-dim)" }} strokeWidth={1} />
+            <text x={Math.min(W - PR - 20, Math.max(PL + 20, x(nowT!)))} y={TOP - 8} fontSize={12} textAnchor="middle" style={{ fill: "var(--leo-text)" }} fontWeight={600}>{fmtHM(nowT!)}</text>
+            {series.map((s) => {
+              const v = valueAt(s, nowT!);
+              return v == null ? null : <circle key={s.key} cx={x(nowT!)} cy={y(v)} r={4} style={{ fill: s.color, stroke: "var(--leo-panel)" }} strokeWidth={2} />;
+            })}
+          </g>
+        )}
+        {hoverT != null && <line x1={x(hoverT)} x2={x(hoverT)} y1={TOP} y2={TOP + MAIN} style={{ stroke: "var(--leo-focus)" }} />}
       </svg>
     </figure>
   );

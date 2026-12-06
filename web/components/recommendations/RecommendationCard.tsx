@@ -2,10 +2,12 @@
 
 /**
  * components/recommendations/RecommendationCard.tsx — the card + raw
- * JSON view Build Spec v1.0 §8.5 calls for, shared by the operator's
- * residual-gap view and the DISCOM action queue. The queue is "the only
- * place LEO's control boundary becomes visible" — advancing status here
- * is a real write (cloud/api.py's /advance endpoint), not decoration.
+ * JSON view Build Spec v1.0 §8.5 calls for, in the DISCOM action queue.
+ * The queue is "the only place LEO's control boundary becomes visible" —
+ * advancing status here is a real write (cloud/api.py's /advance
+ * endpoint), not decoration. Codes from contracts/schemas/
+ * recommendation.schema.json are shown in words; unknown ones fall back
+ * to the code with underscores removed.
  */
 
 import { useState } from "react";
@@ -29,22 +31,98 @@ export type Recommendation = {
   push?: { status: "pending" | "delivered" | "failed"; attempts: number; last_error: string | null; delivered_at: string | null } | null;
 };
 
-const IST = (iso: string) => new Date(iso).toLocaleString("en-IN", { hour12: false, timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+const words = (code: string) => {
+  const s = code.replaceAll("_", " ");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
 
-/** Why the DISCOM is being told, and how early. */
-function provenance(rec: Recommendation): { basis: string; lead: string | null } {
+const ISSUE: Record<string, string> = {
+  forecast_overload: "Overload forecast",
+  forecast_undervoltage: "Low voltage forecast",
+  forecast_overvoltage: "High voltage forecast",
+  outage: "Outage",
+  recurring_phase_imbalance: "Phases unevenly loaded, repeatedly",
+  transformer_near_rating: "Transformer close to its rating",
+  dt_energy_loss: "Energy unaccounted for at the transformer",
+};
+
+const ACTION: Record<string, string> = {
+  rebalance_phase_load: "Move connections between phases",
+  tap_change_raise: "Raise the transformer tap",
+  tap_change_lower: "Lower the transformer tap",
+  switch_capacitors: "Switch in capacitors",
+  load_transfer: "Transfer load to a neighbouring transformer",
+  upgrade_planning: "Plan a transformer upgrade",
+  review_inverter_voltage_settings: "Review rooftop inverter voltage settings",
+  crew_dispatch: "Send a crew",
+  flisr_scope: "Locate and isolate the fault (FLISR)",
+  protect_critical_premises: "Protect critical premises",
+  loss_inspection: "Inspect for losses or theft",
+};
+
+const LOCAL: Record<string, string> = {
+  battery_dispatch: "battery",
+  dr_offers: "demand-response offers",
+  live_voltage_rule: "live voltage rule",
+  backup_circuit_energised: "backup circuit",
+};
+
+const SEVERITY: Record<Recommendation["severity"], { label: string; color: string }> = {
+  high: { label: "High", color: "var(--leo-bad)" },
+  medium: { label: "Medium", color: "var(--leo-warn)" },
+  low: { label: "Low", color: "var(--leo-ok)" },
+};
+
+const STATUS_LABEL: Record<Recommendation["status"], string> = {
+  open: "Open",
+  acknowledged: "Acknowledged",
+  dispatched: "Crew dispatched",
+  resolved: "Resolved",
+};
+
+const NEXT_ACTION_LABEL: Record<string, string> = {
+  open: "Acknowledge",
+  acknowledged: "Mark dispatched",
+  dispatched: "Mark resolved",
+};
+
+const tz = { timeZone: "Asia/Kolkata", hour12: false } as const;
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { ...tz, day: "numeric", month: "short" });
+const time = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { ...tz, hour: "2-digit", minute: "2-digit" });
+
+/** "27 Apr, 15:15–20:45 IST", or both dates when the window crosses midnight. */
+export function windowText([a, b]: [string, string]) {
+  return day(a) === day(b) ? `${day(a)}, ${time(a)}–${time(b)} IST` : `${day(a)} ${time(a)} – ${day(b)} ${time(b)} IST`;
+}
+
+/** The two or three numbers the DISCOM needs before opening the raw record. */
+function facts(rec: Recommendation): string[] {
+  const e = rec.evidence as Record<string, number | undefined>;
+  const out: string[] = [];
+  if (e.worst_voltage_v != null) {
+    const nominal = e.nominal_v_ln != null ? ` against ${e.nominal_v_ln} V nominal` : "";
+    out.push(`Worst ${e.worst_voltage_v} V${nominal}`);
+  }
+  if (e.hours_out_of_limits != null) out.push(`${e.hours_out_of_limits} h out of limits`);
+  if (e.n_premises_on_backup != null) out.push(`${e.n_premises_on_backup} premises kept on backup`);
+  if (e.backup_total_kw != null) out.push(`${e.backup_total_kw} kW on the backup circuit`);
+  if (rec.residual_gap_kw != null) out.push(`${rec.residual_gap_kw} kW LEO could not cover`);
+  return out;
+}
+
+/** Why the DISCOM is being told, and how early. Recorded demo runs carry no basis. */
+function provenance(rec: Recommendation): string | null {
   const ev = rec.evidence as { basis?: string; ongoing?: boolean; confirmed_by_measurement?: unknown };
   const basis =
     ev.basis === "predicted"
-      ? ev.confirmed_by_measurement ? "Predicted at plan approval, since confirmed by the sensors" : "Predicted at plan approval, before it happens"
+      ? ev.confirmed_by_measurement ? "Predicted at plan approval, since confirmed by the sensors" : "Predicted at plan approval"
       : ev.basis === "event" ? (ev.ongoing ? "Outage in progress" : "Outage, power restored")
-      : ev.basis === "measured" ? "Seen by the sensors" : "Recorded run";
-  if (!rec.raised_at) return { basis, lead: null };
+      : ev.basis === "measured" ? "Seen by the sensors" : null;
+  if (!rec.raised_at) return basis;
   const ahead = (new Date(rec.window[0]).getTime() - new Date(rec.raised_at).getTime()) / 60000;
-  const lead = ahead > 1
-    ? `raised ${IST(rec.raised_at)} IST, ${ahead >= 120 ? `${Math.round(ahead / 60)} h` : `${Math.round(ahead)} min`} before the window opens`
-    : `raised ${IST(rec.raised_at)} IST`;
-  return { basis, lead };
+  const raised = `raised ${day(rec.raised_at)} ${time(rec.raised_at)} IST`;
+  const lead = ahead > 1 ? `${raised}, ${ahead >= 120 ? `${Math.round(ahead / 60)} h` : `${Math.round(ahead)} min`} ahead` : raised;
+  return basis ? `${basis}; ${lead}` : lead;
 }
 
 function PushStatus({ push }: { push: NonNullable<Recommendation["push"]> }) {
@@ -55,122 +133,96 @@ function PushStatus({ push }: { push: NonNullable<Recommendation["push"]> }) {
   return <span className="text-xs" style={{ color: colour }} title={push.last_error ?? undefined}>{text}</span>;
 }
 
-const SEVERITY_COLOR: Record<Recommendation["severity"], string> = {
-  low: "var(--leo-ok)",
-  medium: "var(--leo-warn)",
-  high: "var(--leo-bad)",
-};
-
-const STATUS_LABEL: Record<Recommendation["status"], string> = {
-  open: "Open",
-  acknowledged: "Acknowledged",
-  dispatched: "Dispatched",
-  resolved: "Resolved",
-};
-
-const NEXT_ACTION_LABEL: Record<string, string> = {
-  open: "Acknowledge",
-  acknowledged: "Mark dispatched",
-  dispatched: "Mark resolved",
-};
-
 export default function RecommendationCard({
   runId,
   rec,
   onAdvance,
+  children,
 }: {
   runId: string;
   rec: Recommendation;
   onAdvance?: (recId: string) => void;
+  /** Extra detail shown at the foot of the card (the action queue's evidence chart). */
+  children?: React.ReactNode;
 }) {
   const [showJson, setShowJson] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const CLOUD_API_URL = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:8030";
 
   const advance = async () => {
     setBusy(true);
+    setFailed(false);
     try {
-      const res = await fetch(
-        `${CLOUD_API_URL}/api/recommendations/${runId}/${rec.rec_id}/advance`,
-        { method: "POST" }
-      );
+      const res = await fetch(`${CLOUD_API_URL}/api/recommendations/${runId}/${rec.rec_id}/advance`, { method: "POST" });
       if (res.ok) onAdvance?.(rec.rec_id);
+      else setFailed(true);
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
     }
   };
 
+  const sev = SEVERITY[rec.severity];
+  const how = provenance(rec);
+  const known = facts(rec);
+  const tried = rec.local_actions.map((a) => LOCAL[a] ?? a.replaceAll("_", " "));
+
   return (
-    <div className="rounded-lg border border-[var(--leo-border)] bg-[var(--leo-panel)] p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <span
-              className="inline-block w-2 h-2 rounded-full"
-              style={{ background: SEVERITY_COLOR[rec.severity] }}
-            />
-            <span className="font-mono text-sm">{rec.rec_id}</span>
-            {rec.phase && (
-              <span className="text-xs rounded-full bg-[var(--leo-panel-raised)] px-2 py-0.5">
-                phase {rec.phase}
-              </span>
-            )}
-          </div>
-          <p className="mt-1 text-sm">
-            {rec.issue.replaceAll("_", " ")} — recommends{" "}
-            <strong>{rec.recommended_action.replaceAll("_", " ")}</strong>
-          </p>
-          <p className="text-xs text-[var(--leo-text-dim)] mt-0.5">
-            {new Date(rec.window[0]).toLocaleString("en-IN", { hour12: false })} –{" "}
-            {new Date(rec.window[1]).toLocaleString("en-IN", { hour12: false })}
-          </p>
-          {(() => {
-            const p = provenance(rec);
-            return (
-              <p className="text-xs mt-1">
-                <span className="rounded-full bg-[var(--leo-panel-raised)] px-2 py-0.5">{p.basis}</span>
-                {p.lead && <span className="ml-2 text-[var(--leo-text-dim)]">{p.lead}</span>}
-              </p>
-            );
-          })()}
-          {rec.push && <p className="mt-1"><PushStatus push={rec.push} /></p>}
-        </div>
-
-        <div className="text-right shrink-0">
-          <span className="text-xs rounded-full border border-[var(--leo-border)] px-2 py-0.5">
-            {STATUS_LABEL[rec.status]}
-          </span>
-          {rec.status !== "resolved" && (
-            <button
-              onClick={advance}
-              disabled={busy}
-              className="block mt-2 text-xs rounded-md bg-[var(--leo-accent)] text-black px-2 py-1 disabled:opacity-50"
-            >
-              {NEXT_ACTION_LABEL[rec.status]}
-            </button>
-          )}
-        </div>
+    <article className="grid gap-x-6 gap-y-3 px-5 py-4 lg:grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,1fr)_9rem]">
+      <div>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--leo-border)] px-2 py-0.5 text-xs font-medium" title="Severity">
+          <span className="h-2 w-2 rounded-full" style={{ background: sev.color }} aria-hidden />
+          {sev.label}
+        </span>
       </div>
 
-      <div className="mt-3 flex items-center gap-2">
-        {rec.local_actions.map((a) => (
-          <span key={a} className="text-xs rounded-full bg-[var(--leo-panel-raised)] px-2 py-0.5">
-            {a.replaceAll("_", " ")}
-          </span>
-        ))}
-        <button
-          onClick={() => setShowJson((s) => !s)}
-          className="ml-auto text-xs text-[var(--leo-text-dim)] underline"
-        >
-          {showJson ? "hide" : "view"} JSON
-        </button>
+      <div className="min-w-0">
+        <h3 className="font-semibold">
+          {ISSUE[rec.issue] ?? words(rec.issue)}
+          {rec.phase && <span className="font-normal text-[var(--leo-text-dim)]"> · phase {rec.phase}</span>}
+        </h3>
+        <p className="mt-0.5 text-xs tabular-nums text-[var(--leo-text-dim)]">{windowText(rec.window)}</p>
+        {known.length > 0 && (
+          <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-0.5 tabular-nums">
+            {known.map((f) => <li key={f}>{f}</li>)}
+          </ul>
+        )}
       </div>
 
-      {showJson && (
-        <pre className="mt-2 text-xs bg-black/40 rounded-md p-2 overflow-x-auto">
-          {JSON.stringify(rec, null, 2)}
-        </pre>
-      )}
-    </div>
+      <div className="min-w-0">
+        <p className="text-xs font-medium text-[var(--leo-text-dim)]">Recommended</p>
+        <p className="mt-0.5 font-semibold">{ACTION[rec.recommended_action] ?? words(rec.recommended_action)}</p>
+        {tried.length > 0 && <p className="mt-2 text-xs text-[var(--leo-text-dim)]">Already done by LEO: {tried.join(", ")}.</p>}
+        {how && <p className="mt-1 text-xs text-[var(--leo-text-dim)]">{how}</p>}
+        {rec.push && <p className="mt-1"><PushStatus push={rec.push} /></p>}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 lg:flex-col lg:items-stretch lg:gap-2">
+        {rec.status !== "resolved" && onAdvance ? (
+          <button onClick={advance} disabled={busy}
+            className="h-9 rounded-md bg-[var(--leo-accent)] px-4 text-sm font-semibold text-[var(--leo-on-accent)] transition-[filter] duration-150 hover:brightness-110 disabled:opacity-50">
+            {busy ? "Saving…" : NEXT_ACTION_LABEL[rec.status]}
+          </button>
+        ) : null}
+        {rec.status !== "open" && <span className="text-xs font-medium lg:text-right">{STATUS_LABEL[rec.status]}</span>}
+        {failed && <span role="alert" className="text-xs text-[var(--leo-bad)]">Not saved. Check the API and try again.</span>}
+      </div>
+
+      <div className="min-w-0 lg:col-start-2 lg:col-end-5">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-[var(--leo-text-dim)]">
+          <span className="font-mono">{rec.rec_id}</span>
+          <button onClick={() => setShowJson((s) => !s)} aria-expanded={showJson}
+            className="underline underline-offset-2 hover:text-[var(--leo-text)]">
+            {showJson ? "Hide raw record" : "Raw record"}
+          </button>
+        </div>
+        {showJson && (
+          <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-[var(--leo-bg)] p-3 text-xs">{JSON.stringify(rec, null, 2)}</pre>
+        )}
+        {children}
+      </div>
+    </article>
   );
 }
