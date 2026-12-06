@@ -1,0 +1,467 @@
+{
+ "design": {
+  "config": "leo_60_15_pxgd_sun_nc",
+  "battery": "60 kWh + 15 kW per phase (180 kWh per DT), one 50 kW inverter",
+  "control": "day-ahead plan on IEX prices with the rating guard on ordinary days; night charging when the night is cheaper",
+  "solar_shift": "enrolled homes' evening pump / washer / EV load runs in a 2-h midday slot (Rs 1,050 plug, no payment to the home)",
+  "solar_homes": "Rs 2 per rooftop kWh the battery absorbs, on top of BESCOM net metering",
+  "backup": "critical premises powered through load-shedding, for a fee"
+ },
+ "settings": {
+  "horizon_years": 10,
+  "discount_rate": 0.1,
+  "dfpo_rs_per_kw_year": 2000,
+  "battery_rs_per_kwh": 5000,
+  "inverter": "Deye 50 kW, Rs 4.76 L",
+  "battery_life_years": 10,
+  "operator_figures_at": "BESCOM's maximum fee (BESCOM NPV 0)",
+  "simulated_days": 84,
+  "note": "12 sampled weeks scaled to a year; today's ~1% rooftop solar"
+ },
+ "regions": {
+  "rural": {
+   "name": "Rural · 63 kVA · 100 homes",
+   "reliability": {
+    "dt_failure_pct_per_year": {
+     "no_leo": 7.46,
+     "leo": 1.17
+    },
+    "evening_peak_kw_mean": {
+     "no_leo": 85.0,
+     "leo": 56.3
+    },
+    "evening_peak_kw_max": {
+     "no_leo": 87.9,
+     "leo": 65.1
+    },
+    "overload_kvah_per_year": {
+     "no_leo": 25889.0,
+     "leo": 2378.0
+    },
+    "undervoltage_customer_hours_per_year": {
+     "no_leo": 14677.0,
+     "leo": 3229.0
+    },
+    "dt_life_years": {
+     "no_leo": 13.4,
+     "leo": 85.4
+    },
+    "upgrade_deferred_years": 2.1,
+    "critical_premise_availability_pct": 100.0,
+    "verified_peak_cut_kw": 39.1,
+    "dt_and_lt_losses_kwh_per_year": {
+     "no_leo": 8402.0,
+     "leo": 8299.0
+    }
+   },
+   "operator": {
+    "capex_rs": {
+     "sensors_and_gateways": 59500.0,
+     "solar_shift_plugs": 6300.0,
+     "battery_packs": 900000.0,
+     "inverters": 476060.0,
+     "backup_circuit": 24000.0,
+     "installation": 175903.0,
+     "registration_setup": 10295.0
+    },
+    "capex_total_rs": 1652058.0,
+    "revenue_per_year_rs": {
+     "dfpo_capacity": 78125.0,
+     "evening_energy": 381764.0,
+     "energy_settlement": 0.0,
+     "backup_fees": 14565.0
+    },
+    "revenue_total_per_year_rs": 474453.0,
+    "opex_per_year_rs": 65736.0,
+    "paid_to_solar_homes_per_year_rs": 0.0,
+    "net_cash_per_year_rs": 408717.0,
+    "npv_rs": 774185.0,
+    "irr_pct": 20.3,
+    "payback_years": 4.0,
+    "cost_per_household_month_rs": 192.0
+   },
+   "bescom": {
+    "power_purchase_saved_per_year_rs": 298057.0,
+    "of_which_upstream_losses_avoided_per_year_rs": 35461.0,
+    "dfpo_penalty_avoided_per_year_rs": 78125.0,
+    "dt_failures_avoided_per_year_rs": 3642.0,
+    "upgrade_deferral_pv_rs": 8214.0,
+    "max_fee_rs_per_evening_kwh": 8.56,
+    "keeps_npv_if_operator_needs_12pct_rs": 633065.0,
+    "fee_for_12pct_rs_per_kwh": 6.25,
+    "keeps_npv_if_operator_needs_14pct_rs": 486829.0,
+    "fee_for_14pct_rs_per_kwh": 6.78,
+    "kerc_trc_ratio": 1.05
+   },
+   "households": {
+    "upfront_cost_rs": 0,
+    "monthly_charge_rs": 0,
+    "tariff_change": "none",
+    "solar_homes_paid_per_year_rs": 0.0,
+    "critical_premises_backup_fees_per_year_rs": 14565.0,
+    "plug_homes": "free Rs 1,050 plug, no cash"
+   },
+   "renewables": {
+    "battery_charge_in_solar_hours_share": 0.79,
+    "evening_gap_share_of_daily_draw": {
+     "no_leo": 0.28,
+     "leo": 0.17
+    },
+    "rooftop_solar_kept_local_kwh_per_year": 0.0,
+    "flexible_load_moved_to_solar_hours_kwh_per_year": 452.0
+   },
+   "plug_uptake_sensitivity": [
+    {
+     "uptake_pct": 0,
+     "plugs": 0,
+     "kwh_moved_per_year": 0.0,
+     "dt_failure_pct": 1.16,
+     "operator_npv_rs": 757707.0,
+     "operator_irr_pct": 20.1,
+     "bescom_keeps_at_12pct_rs": 617195.0
+    },
+    {
+     "uptake_pct": 5,
+     "plugs": 1,
+     "kwh_moved_per_year": 106.0,
+     "dt_failure_pct": 1.16,
+     "operator_npv_rs": 763942.0,
+     "operator_irr_pct": 20.2,
+     "bescom_keeps_at_12pct_rs": 623329.0
+    },
+    {
+     "uptake_pct": 15,
+     "plugs": 3,
+     "kwh_moved_per_year": 198.0,
+     "dt_failure_pct": 1.16,
+     "operator_npv_rs": 764003.0,
+     "operator_irr_pct": 20.2,
+     "bescom_keeps_at_12pct_rs": 623186.0
+    },
+    {
+     "uptake_pct": 30,
+     "plugs": 6,
+     "kwh_moved_per_year": 452.0,
+     "dt_failure_pct": 1.17,
+     "operator_npv_rs": 774185.0,
+     "operator_irr_pct": 20.3,
+     "bescom_keeps_at_12pct_rs": 633065.0
+    },
+    {
+     "uptake_pct": 50,
+     "plugs": 10,
+     "kwh_moved_per_year": 964.0,
+     "dt_failure_pct": 1.21,
+     "operator_npv_rs": 795504.0,
+     "operator_irr_pct": 20.5,
+     "bescom_keeps_at_12pct_rs": 653978.0
+    }
+   ]
+  },
+  "peri": {
+   "name": "Peri-urban · 100 kVA · 150 homes",
+   "reliability": {
+    "dt_failure_pct_per_year": {
+     "no_leo": 6.62,
+     "leo": 1.75
+    },
+    "evening_peak_kw_mean": {
+     "no_leo": 124.0,
+     "leo": 88.7
+    },
+    "evening_peak_kw_max": {
+     "no_leo": 140.6,
+     "leo": 105.2
+    },
+    "overload_kvah_per_year": {
+     "no_leo": 26286.0,
+     "leo": 7038.0
+    },
+    "undervoltage_customer_hours_per_year": {
+     "no_leo": 63942.0,
+     "leo": 45920.0
+    },
+    "dt_life_years": {
+     "no_leo": 15.1,
+     "leo": 57.2
+    },
+    "upgrade_deferred_years": 2.3,
+    "critical_premise_availability_pct": 100.0,
+    "verified_peak_cut_kw": 43.6,
+    "dt_and_lt_losses_kwh_per_year": {
+     "no_leo": 15402.0,
+     "leo": 15311.0
+    }
+   },
+   "operator": {
+    "capex_rs": {
+     "sensors_and_gateways": 59500.0,
+     "solar_shift_plugs": 19950.0,
+     "battery_packs": 900000.0,
+     "inverters": 476060.0,
+     "backup_circuit": 20000.0,
+     "installation": 177061.0,
+     "registration_setup": 10295.0
+    },
+    "capex_total_rs": 1662866.0,
+    "revenue_per_year_rs": {
+     "dfpo_capacity": 87203.0,
+     "evening_energy": 388773.0,
+     "energy_settlement": 0.0,
+     "backup_fees": 13543.0
+    },
+    "revenue_total_per_year_rs": 489518.0,
+    "opex_per_year_rs": 66181.0,
+    "paid_to_solar_homes_per_year_rs": 2479.0,
+    "net_cash_per_year_rs": 420858.0,
+    "npv_rs": 837407.0,
+    "irr_pct": 21.0,
+    "payback_years": 4.0,
+    "cost_per_household_month_rs": 129.0
+   },
+   "bescom": {
+    "power_purchase_saved_per_year_rs": 295926.0,
+    "of_which_upstream_losses_avoided_per_year_rs": 34460.0,
+    "dfpo_penalty_avoided_per_year_rs": 87203.0,
+    "dt_failures_avoided_per_year_rs": 2824.0,
+    "upgrade_deferral_pv_rs": 74255.0,
+    "max_fee_rs_per_evening_kwh": 8.84,
+    "keeps_npv_if_operator_needs_12pct_rs": 695364.0,
+    "fee_for_12pct_rs_per_kwh": 6.26,
+    "keeps_npv_if_operator_needs_14pct_rs": 548172.0,
+    "fee_for_14pct_rs_per_kwh": 6.81,
+    "kerc_trc_ratio": 1.06
+   },
+   "households": {
+    "upfront_cost_rs": 0,
+    "monthly_charge_rs": 0,
+    "tariff_change": "none",
+    "solar_homes_paid_per_year_rs": 2479.0,
+    "critical_premises_backup_fees_per_year_rs": 13543.0,
+    "plug_homes": "free Rs 1,050 plug, no cash"
+   },
+   "renewables": {
+    "battery_charge_in_solar_hours_share": 0.78,
+    "evening_gap_share_of_daily_draw": {
+     "no_leo": 0.25,
+     "leo": 0.18
+    },
+    "rooftop_solar_kept_local_kwh_per_year": 1240.0,
+    "flexible_load_moved_to_solar_hours_kwh_per_year": 1590.0
+   },
+   "plug_uptake_sensitivity": [
+    {
+     "uptake_pct": 0,
+     "plugs": 0,
+     "kwh_moved_per_year": 0.0,
+     "dt_failure_pct": 1.72,
+     "operator_npv_rs": 768614.0,
+     "operator_irr_pct": 20.3,
+     "bescom_keeps_at_12pct_rs": 628497.0
+    },
+    {
+     "uptake_pct": 5,
+     "plugs": 3,
+     "kwh_moved_per_year": 308.0,
+     "dt_failure_pct": 1.71,
+     "operator_npv_rs": 780836.0,
+     "operator_irr_pct": 20.4,
+     "bescom_keeps_at_12pct_rs": 640415.0
+    },
+    {
+     "uptake_pct": 15,
+     "plugs": 10,
+     "kwh_moved_per_year": 823.0,
+     "dt_failure_pct": 1.73,
+     "operator_npv_rs": 809483.0,
+     "operator_irr_pct": 20.7,
+     "bescom_keeps_at_12pct_rs": 668352.0
+    },
+    {
+     "uptake_pct": 30,
+     "plugs": 19,
+     "kwh_moved_per_year": 1590.0,
+     "dt_failure_pct": 1.75,
+     "operator_npv_rs": 837407.0,
+     "operator_irr_pct": 21.0,
+     "bescom_keeps_at_12pct_rs": 695364.0
+    },
+    {
+     "uptake_pct": 50,
+     "plugs": 32,
+     "kwh_moved_per_year": 3697.0,
+     "dt_failure_pct": 1.87,
+     "operator_npv_rs": 959435.0,
+     "operator_irr_pct": 22.3,
+     "bescom_keeps_at_12pct_rs": 816075.0
+    }
+   ]
+  },
+  "urban": {
+   "name": "Urban · 100 kVA · 150 homes",
+   "reliability": {
+    "dt_failure_pct_per_year": {
+     "no_leo": 2.58,
+     "leo": 1.39
+    },
+    "evening_peak_kw_mean": {
+     "no_leo": 107.0,
+     "leo": 80.9
+    },
+    "evening_peak_kw_max": {
+     "no_leo": 129.2,
+     "leo": 105.0
+    },
+    "overload_kvah_per_year": {
+     "no_leo": 11708.0,
+     "leo": 4774.0
+    },
+    "undervoltage_customer_hours_per_year": {
+     "no_leo": 39567.0,
+     "leo": 24866.0
+    },
+    "dt_life_years": {
+     "no_leo": 38.7,
+     "leo": 71.9
+    },
+    "upgrade_deferred_years": 5.4,
+    "critical_premise_availability_pct": 100.0,
+    "verified_peak_cut_kw": 35.7,
+    "dt_and_lt_losses_kwh_per_year": {
+     "no_leo": 12906.0,
+     "leo": 12920.0
+    }
+   },
+   "operator": {
+    "capex_rs": {
+     "sensors_and_gateways": 59500.0,
+     "solar_shift_plugs": 22050.0,
+     "battery_packs": 900000.0,
+     "inverters": 476060.0,
+     "backup_circuit": 24000.0,
+     "installation": 177793.0,
+     "registration_setup": 10295.0
+    },
+    "capex_total_rs": 1669698.0,
+    "revenue_per_year_rs": {
+     "dfpo_capacity": 71370.0,
+     "evening_energy": 412773.0,
+     "energy_settlement": 0.0,
+     "backup_fees": 15892.0
+    },
+    "revenue_total_per_year_rs": 500035.0,
+    "opex_per_year_rs": 66351.0,
+    "paid_to_solar_homes_per_year_rs": 16387.0,
+    "net_cash_per_year_rs": 417297.0,
+    "npv_rs": 808469.0,
+    "irr_pct": 20.6,
+    "payback_years": 4.0,
+    "cost_per_household_month_rs": 130.0
+   },
+   "bescom": {
+    "power_purchase_saved_per_year_rs": 308292.0,
+    "of_which_upstream_losses_avoided_per_year_rs": 35698.0,
+    "dfpo_penalty_avoided_per_year_rs": 71370.0,
+    "dt_failures_avoided_per_year_rs": 690.0,
+    "upgrade_deferral_pv_rs": 150238.0,
+    "max_fee_rs_per_evening_kwh": 9.35,
+    "keeps_npv_if_operator_needs_12pct_rs": 665837.0,
+    "fee_for_12pct_rs_per_kwh": 6.89,
+    "keeps_npv_if_operator_needs_14pct_rs": 518035.0,
+    "fee_for_14pct_rs_per_kwh": 7.44,
+    "kerc_trc_ratio": 1.13
+   },
+   "households": {
+    "upfront_cost_rs": 0,
+    "monthly_charge_rs": 0,
+    "tariff_change": "none",
+    "solar_homes_paid_per_year_rs": 16387.0,
+    "critical_premises_backup_fees_per_year_rs": 15892.0,
+    "plug_homes": "free Rs 1,050 plug, no cash"
+   },
+   "renewables": {
+    "battery_charge_in_solar_hours_share": 0.79,
+    "evening_gap_share_of_daily_draw": {
+     "no_leo": 0.25,
+     "leo": 0.17
+    },
+    "rooftop_solar_kept_local_kwh_per_year": 8193.0,
+    "flexible_load_moved_to_solar_hours_kwh_per_year": 2835.0
+   },
+   "plug_uptake_sensitivity": [
+    {
+     "uptake_pct": 0,
+     "plugs": 0,
+     "kwh_moved_per_year": 0.0,
+     "dt_failure_pct": 1.37,
+     "operator_npv_rs": 685796.0,
+     "operator_irr_pct": 19.2,
+     "bescom_keeps_at_12pct_rs": 545292.0
+    },
+    {
+     "uptake_pct": 5,
+     "plugs": 4,
+     "kwh_moved_per_year": 375.0,
+     "dt_failure_pct": 1.37,
+     "operator_npv_rs": 699335.0,
+     "operator_irr_pct": 19.3,
+     "bescom_keeps_at_12pct_rs": 558427.0
+    },
+    {
+     "uptake_pct": 15,
+     "plugs": 11,
+     "kwh_moved_per_year": 897.0,
+     "dt_failure_pct": 1.38,
+     "operator_npv_rs": 723547.0,
+     "operator_irr_pct": 19.6,
+     "bescom_keeps_at_12pct_rs": 581929.0
+    },
+    {
+     "uptake_pct": 30,
+     "plugs": 21,
+     "kwh_moved_per_year": 2835.0,
+     "dt_failure_pct": 1.39,
+     "operator_npv_rs": 808469.0,
+     "operator_irr_pct": 20.6,
+     "bescom_keeps_at_12pct_rs": 665837.0
+    },
+    {
+     "uptake_pct": 50,
+     "plugs": 36,
+     "kwh_moved_per_year": 6216.0,
+     "dt_failure_pct": 1.57,
+     "operator_npv_rs": 967787.0,
+     "operator_irr_pct": 22.4,
+     "bescom_keeps_at_12pct_rs": 823635.0
+    }
+   ]
+  }
+ },
+ "scale_per_1000_dts": {
+  "investment_cr": [
+   165.2,
+   167.0
+  ],
+  "power_purchase_saved_cr_per_year": [
+   29.6,
+   30.8
+  ],
+  "upstream_losses_avoided_cr_per_year": [
+   3.4,
+   3.6
+  ],
+  "bescom_keeps_10yr_npv_cr_at_12pct": [
+   63.3,
+   69.5
+  ],
+  "peak_cut_mw": [
+   36.0,
+   44.0
+  ],
+  "not_counted_avoided_new_capacity_cr_per_year": [
+   6.4,
+   15.2
+  ],
+  "notes": "1 crore = 100 lakh. Avoided new capacity at the 2025-26 2-h BESS tender range Rs 1,780-3,480/kW-yr; not in any figure above, overlaps the DFPO payment, and assumes DT peaks coincide with the system peak. BESCOM's fixed capacity charges (Rs 10,718 Cr, existing contracts) are not reduced."
+ }
+}
