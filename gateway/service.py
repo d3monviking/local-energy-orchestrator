@@ -297,7 +297,8 @@ class Gateway:
         if control:
             plan_run_id = plan_run_id or run_id
             day_start = datetime.combine(plan_date, datetime.min.time(), tzinfo=timezone.utc)
-            cur.execute("""SELECT phase::text, ts_end, setpoint_kw, approved_at, approved_by FROM plan
+            cur.execute("""SELECT phase::text, ts_end, setpoint_kw, approved_at, approved_by,
+                                  price_shift_kw, limit_kw, charge_limit_kw FROM plan
                            WHERE run_id = %s AND plan_date = %s ORDER BY phase, ts_end""", (plan_run_id, plan_date))
             rows = cur.fetchall()
             for p in PHASES:
@@ -359,7 +360,14 @@ class Gateway:
             dvdp = registry.voltage_sensitivity()
             run.controller = Controller(registry.blocks, registry.sensors, registry.premises,
                                         registry.nominal_v_ln, registry.v_limit_pct, dvdp, policy=BATTERY_POLICY)
-            run.controller.start_day(plan_date, bundle["p50"], plan_kw=run.plan_kw)
+            # The final design's live controls (contracts/migrations/007): None where the plan does not use them.
+            col = lambda p, k: [r[k] if len(r) > k else None for r in rows if r[0] == p]
+            price = {p: col(p, 5) for p in PHASES}
+            run.controller.start_day(
+                plan_date, bundle["p50"], plan_kw=run.plan_kw,
+                price_shift_kw={p: v for p, v in price.items() if all(x is not None for x in v)},
+                limit_kw={p: col(p, 6)[0] for p in PHASES if col(p, 6)[0] is not None},
+                charge_limit_kw={p: [float("nan") if x is None else x for x in col(p, 7)] for p in PHASES})
             run.inverters = Inverters(INVERTER_HOST, INVERTER_PORT, registry.unit_by_phase)
             run.meters = PremiseMeters(METER_HOST, METER_PORT, registry.meter_unit_by_household)
             for h in registry.premises["household_id"]:

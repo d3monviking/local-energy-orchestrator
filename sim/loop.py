@@ -636,66 +636,56 @@ def train_forecast_inputs(feeder, scenario, weather_15min, true_load, true_pv,
 
 
 def automated_dr(feeder, scenario: dict, truth: pd.DataFrame, plan_date, forecast_total_kw: np.ndarray,
-                 weather_15min: pd.DataFrame, net_load: pd.DataFrame, ac_window=None) -> tuple[dict, dict]:
-    """Automated DR for one day, same rules as eval/sweep.py: enrolled pumps
-    move from 18-19 IST to the midday hour with the most forecast solar
-    surplus; on an event day enrolled ACs cycle down in `ac_window`, with
-    pre-cooling before and a small rebound after. Returns ({bus_id: 96 kW to
-    subtract}, summary for the event log and settlement)."""
+                 shiftable_kw: pd.DataFrame) -> tuple[dict, dict]:
+    """The final design's daily solar-hours shift (eval/sweep.py solar_shift, config leo_60_15_pxgd_sun_nc): every
+    enrolled home's pump / washer / EV load that would start 17:00-23:00 IST runs instead in the 2-hour slot of
+    smart_dr.shift_window_ist with the lowest forecast feeder load (the most rooftop surplus). Smart plug free to the
+    home, no payment. `shiftable_kw`: the world's shiftable load per household (world/households.py parts).
+    Returns ({bus_id: 96 kW to subtract}, summary for the event log and settlement)."""
+    from eval.sweep import SUN_EVENING_IST, SUN_SLOT_INTERVALS, solar_shift_enrolled
     sd = scenario.get("smart_dr", {})
     hh = feeder.household.reset_index(drop=True)
-    t = truth.set_index("household_id")
-    erng = np.random.default_rng(scenario["sim"]["seed"] + 3)
-    smart_pump = hh["id"].map(t["has_pump"]).fillna(False).to_numpy(bool) & (erng.random(len(hh)) < sd.get("pump_relay_share", 0))
-    smart_ac = hh["id"].map(t["has_ac"]).fillna(False).to_numpy(bool) & (erng.random(len(hh)) < sd.get("ac_controller_share", 0))
+    own = truth.set_index("household_id").reindex(hh["id"])
+    enrolled = solar_shift_enrolled(own, sd, scenario["sim"]["seed"])
     day_ts = pd.date_range(pd.Timestamp(plan_date, tz="UTC") + pd.Timedelta(minutes=15), periods=96, freq="15min")
-    start_h = ((day_ts.hour + day_ts.minute / 60.0 + 5.5 - 0.25) % 24).to_numpy()
-    orng = np.random.default_rng(zlib.crc32(str(plan_date).encode()))
-    adjust: dict[str, np.ndarray] = {}
-    eve = np.where((start_h >= 18) & (start_h < 19))[0]
+    h0 = ((day_ts.hour + day_ts.minute / 60.0 + 5.5 - 0.25) % 24).to_numpy()
+    eve = (h0 >= SUN_EVENING_IST[0]) & (h0 < SUN_EVENING_IST[1])
     lo, hi = sd.get("shift_window_ist", [10, 15])
-    cand = [i for i in range(92) if lo <= start_h[i] and start_h[i + 3] + 0.25 <= hi]
-    s0 = min(cand, key=lambda i: forecast_total_kw[i:i + 4].sum())
-    pump_homes = []
-    for k in np.where(smart_pump)[0]:
-        if orng.random() < sd.get("pump_override_prob", 0):
+    n = SUN_SLOT_INTERVALS
+    cand = [i for i in range(96 - n) if lo <= h0[i] and h0[i] < h0[i + n - 1] and h0[i + n - 1] + 0.25 <= hi]
+    s0 = min(cand, key=lambda i: forecast_total_kw[i:i + n].sum())
+    orng = np.random.default_rng(zlib.crc32(str(plan_date).encode()))
+    sh = shiftable_kw.reindex(day_ts).fillna(0.0)
+    adjust: dict[str, np.ndarray] = {}
+    homes, kwh, by_app = [], 0.0, {"pump": 0, "washer": 0, "ev": 0}
+    for k in np.where(enrolled)[0]:
+        hid = hh["id"].iat[k]
+        f = sh[hid].to_numpy(dtype=float) if hid in sh.columns else np.zeros(96)
+        e = float(f[eve].sum()) * 0.25
+        if e <= 0 or orng.random() < sd.get("pump_override_prob", 0.0):
             continue
         a = adjust.setdefault(hh["bus_id"].iat[k], np.zeros(96))
-        a[eve] += 0.75
-        a[s0:s0 + 4] -= 0.75
-        pump_homes.append(hh["id"].iat[k])
-    summary = {"pump_homes": pump_homes, "pump_slot_ist": float(start_h[s0]),
-               "pump_kwh": 0.75 * len(eve) * 0.25 * len(pump_homes), "ac_homes": [], "ac_kw": 0.0, "ac_kwh": 0.0,
-               "ac_payment_rs": sd.get("ac_event_payment_rs", 0), "pump_fee_rs_per_month": None}
-    if ac_window is not None:
-        temp = weather_15min.set_index("ts")["temperature_c"].reindex(day_ts).ffill().bfill().to_numpy()
-        duty = np.clip((temp - 26.0) / 8.0, 0, 1) * ((start_h + 0.25 >= 10) & (start_h + 0.25 <= 23))
-        win = np.where((day_ts > ac_window[0]) & (day_ts <= ac_window[1]))[0]
-        if len(win):
-            w0, w1 = win[0], win[-1] + 1
-            for k in np.where(smart_ac)[0]:
-                if orng.random() < sd.get("override_prob", 0):
-                    continue
-                bus = hh["bus_id"].iat[k]
-                base = net_load[bus].reindex(day_ts).to_numpy() if bus in net_load.columns else np.zeros(96)
-                cut = np.minimum(sd["ac_curtail_frac"] * 1.5 * duty[w0:w1], np.clip(base[w0:w1], 0, None))
-                e = float(cut.sum() * 0.25)
-                if e <= 0:
-                    continue
-                a = adjust.setdefault(bus, np.zeros(96))
-                a[w0:w1] += cut
-                a[max(0, w0 - 8):w0] -= sd["precool_frac"] * e / 2.0
-                a[w1:w1 + 8] -= sd["rebound_frac"] * e / 2.0
-                summary["ac_homes"].append(hh["id"].iat[k])
-                summary["ac_kw"] += float(cut.mean())
-                summary["ac_kwh"] += e
+        a[eve] += f[eve]
+        a[s0:s0 + n] -= e / (n * 0.25)
+        homes.append(hid)
+        kwh += e
+        for app in by_app:
+            if bool(own[f"has_{app}"].iat[k]) if f"has_{app}" in own.columns else False:
+                by_app[app] += 1
+    # pump_* keys kept: the household API, the DR page and settlement read them (the slot now takes every
+    # shiftable appliance, not only pumps).
+    summary = {"kind": "solar_shift", "pump_homes": homes, "pump_slot_ist": float(h0[s0]), "pump_kwh": round(kwh, 3),
+               "slot_ist": float(h0[s0]), "slot_hours": n * 0.25, "homes_by_appliance": by_app,
+               "enrolled_homes": int(enrolled.sum()), "payment_rs": 0, "ac_homes": [], "ac_kw": 0.0, "ac_kwh": 0.0}
     return adjust, summary
 
 
 def write_auto_dr_events(conn, run_id: str, summary: dict, shift_ts, ac_ts) -> None:
     cur = conn.cursor()
+    keys = ("kind", "pump_homes", "pump_slot_ist", "pump_kwh", "slot_ist", "slot_hours", "homes_by_appliance",
+            "enrolled_homes", "payment_rs")
     cur.execute("INSERT INTO event (run_id, ts, kind, scope, source, payload) VALUES (%s,%s,'dr_auto_shift','all','leo',%s)",
-                (run_id, shift_ts.to_pydatetime(), psycopg2.extras.Json({k: summary[k] for k in ("pump_homes", "pump_slot_ist", "pump_kwh")})))
+                (run_id, shift_ts.to_pydatetime(), psycopg2.extras.Json({k: summary[k] for k in keys if k in summary})))
     if summary["ac_homes"] and ac_ts is not None:
         cur.execute("INSERT INTO event (run_id, ts, kind, scope, source, payload) VALUES (%s,%s,'dr_auto_ac','all','leo',%s)",
                     (run_id, ac_ts.to_pydatetime(), psycopg2.extras.Json({k: summary[k] for k in ("ac_homes", "ac_kw", "ac_kwh", "ac_payment_rs")})))
@@ -734,7 +724,9 @@ def main() -> None:
     print("building feeder and world truth...")
     feeder = build_feeder(scenario)
     weather_15min = to_15min(fetch_scenario_weather(scenario))
-    true_load, true_pv, net_load, truth = build_true_load(feeder, scenario, weather_15min, rng, return_truth=True)
+    parts: dict = {}
+    true_load, true_pv, net_load, truth = build_true_load(feeder, scenario, weather_15min, rng, return_truth=True,
+                                                          parts=parts)
 
     print("training the forecast models (stands in for cloud/training.py's scheduled job)...")
     inputs, gross_history, static_features, holidays_set = train_forecast_inputs(
@@ -979,13 +971,12 @@ def main() -> None:
 
     net = build_pandapower_net(feeder, nb["transformer_kva"], nb["nominal_v_ln"])
 
-    # Automated DR on the peak day: pumps shifted to midday, AC event in the DR window.
+    # The final design's daily solar-hours shift: enrolled homes' pump / washer / EV evening load into a midday slot.
     fc_total = sum(np.array(plans[p]["forecast_p50_kw"]) for p in PHASES)
-    auto_adjust, auto_summary = automated_dr(feeder, scenario, truth, plan_date, fc_total, weather_15min, net_load,
-                                             ac_window=(window_start, window_end))
+    auto_adjust, auto_summary = automated_dr(feeder, scenario, truth, plan_date, fc_total, parts["shiftable"])
     approval_ts = run_time_1400 + pd.Timedelta(hours=4)
-    print(f"automated DR: {len(auto_summary['pump_homes'])} pumps -> {auto_summary['pump_slot_ist']:.2f} IST, "
-          f"{len(auto_summary['ac_homes'])} ACs cycled ({auto_summary['ac_kw']:.1f} kW)")
+    print(f"solar-hours shift: {len(auto_summary['pump_homes'])} of {auto_summary['enrolled_homes']} plug homes "
+          f"({auto_summary['homes_by_appliance']}) -> {auto_summary['slot_ist']:.2f} IST, {auto_summary['pump_kwh']:.1f} kWh")
 
     if args.normal_baseline:
         print("\n=== LEO-on run ('normal') ===")
@@ -1080,7 +1071,7 @@ def main() -> None:
                  "sim/loop.py recorded run: sunny low-demand day, midday PV export")
         persist_forecast(conn, "surplus", surplus_artifacts, nb["dt_id"])
         sfc = sum(np.array(surplus_plans[p]["forecast_p50_kw"]) for p in PHASES)
-        s_adjust, s_summary = automated_dr(feeder, scenario, truth, surplus_date, sfc, weather_15min, net_load)
+        s_adjust, s_summary = automated_dr(feeder, scenario, truth, surplus_date, sfc, parts["shiftable"])
         record_day("surplus", True, surplus_date, surplus_plans, {}, load_adjust=s_adjust, forecast_run_id="surplus")
         write_auto_dr_events(conn, "surplus", s_summary, surplus_run_time + pd.Timedelta(hours=4), None)
         init_run(conn, "surplus_baseline", False, seed, surplus_date,

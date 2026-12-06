@@ -281,12 +281,23 @@ class Controller:
 
     # ---- day-ahead inputs -------------------------------------------------
 
-    def start_day(self, plan_date, forecast_p50: dict[str, np.ndarray], plan_kw: Optional[dict] = None) -> None:
+    def start_day(self, plan_date, forecast_p50: dict[str, np.ndarray], plan_kw: Optional[dict] = None,
+                  price_shift_kw: Optional[dict] = None, limit_kw: Optional[dict] = None,
+                  charge_limit_kw: Optional[dict] = None) -> None:
+        """`price_shift_kw` / `limit_kw` / `charge_limit_kw` per phase: the final design's controls from the
+        approved plan (gateway/orchestrator/design.py); charge_limit_kw is per interval, NaN where unused."""
         self.plan_kw = {p: np.asarray(v, dtype=float) for p, v in (plan_kw or {}).items()}
+        self.price_shift = {p: np.asarray(v, dtype=float) for p, v in (price_shift_kw or {}).items()}
+        self.limit_kw = dict(limit_kw or {})
+        self.charge_limit = {p: np.asarray(v, dtype=float) for p, v in (charge_limit_kw or {}).items()}
         self.day_ts = day_intervals(plan_date)
         self.local_hour = local_hours(self.day_ts)
         self.forecast_p50 = {p: np.asarray(v, dtype=float) for p, v in forecast_p50.items()}
         self.bias = {p: 0.0 for p in PHASES}
+
+    def _charge_limit(self, p: str, i: int) -> Optional[float]:
+        cl = getattr(self, "charge_limit", {}).get(p)     # a controller restored from an older checkpoint has none
+        return None if cl is None or i >= len(cl) or not np.isfinite(cl[i]) else float(cl[i])
 
     def interval_index(self, interval_start: datetime) -> Optional[int]:
         """Index of the interval that starts at `interval_start`, or None
@@ -480,7 +491,9 @@ class Controller:
                 soc=soc[p], block=block, dvdp_pu_per_kw=self.dvdp[p], v_limit_pu=self.v_limit_pu,
                 forecast_p50_kw=self.forecast_p50[p], bias_kw=self.bias[p], local_hour=self.local_hour,
                 pre_outage=pre_outage, reserve_soc=reserve,
-                plan_kw=self.plan_kw.get(p), policy=self.policy, params=self.params)
+                plan_kw=self.plan_kw.get(p), policy=self.policy, params=self.params,
+                price_shift_kw=getattr(self, "price_shift", {}).get(p), limit_kw=getattr(self, "limit_kw", {}).get(p),
+                charge_limit_kw=self._charge_limit(p, i))
         return decisions
 
 

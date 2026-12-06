@@ -9,7 +9,7 @@
     "run_id":    {"type": "string"},
     "plan_date": {"type": "string", "format": "date"},
     "phase":     {"enum": ["R","Y","B"]},
-    "planner":   {"enum": ["cvx","rules"]},
+    "planner":   {"enum": ["cvx","rules","shave"]},
     "intervals": {
       "type": "array", "minItems": 96, "maxItems": 96,
       "items": {
@@ -20,11 +20,16 @@
           "setpoint_kw": {"type": "number"},
           "mode":        {"enum": ["idle","normal","pre_outage",
                                    "backup","restoration"]},
-          "soc_target":  {"type": "number", "minimum": 0, "maximum": 1}
+          "soc_target":  {"type": "number", "minimum": 0, "maximum": 1},
+          "price_shift_kw":  {"type": "number"},
+          "charge_limit_kw": {"type": "number"}
         }
       }
     },
     "reserve_floor_kwh": {"type": "number", "minimum": 0},
+    "forecast_p50_kw":   {"type": "array", "items": {"type": "number"}},
+    "limit_kw":          {"type": ["number","null"]},
+    "controls":          {"type": "object"},
     "expected_dr_kw":    {"type": "object",
                           "additionalProperties": {"type": "number"}},
     "status":            {"enum": ["draft","approved"]},

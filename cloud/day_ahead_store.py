@@ -22,16 +22,18 @@ def draft_plan(conn, run_id: str, plan_date: date_cls, plans: dict, drafted_at: 
         for iv in plan["intervals"]:
             cur.execute(
                 """INSERT INTO plan (run_id, plan_date, phase, ts_end, setpoint_kw, mode,
-                       planner, reserve_kwh, approved_at, approved_by)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,NULL,NULL)""",
+                       planner, reserve_kwh, approved_at, approved_by, price_shift_kw, limit_kw, charge_limit_kw)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,NULL,NULL,%s,%s,%s)""",
                 (run_id, plan_date, phase, iv["ts_end"], iv["setpoint_kw"], iv["mode"],
-                 plan["planner"], plan["reserve_floor_kwh"]),
+                 plan["planner"], plan["reserve_floor_kwh"], iv.get("price_shift_kw"), plan.get("limit_kw"),
+                 iv.get("charge_limit_kw")),
             )
     if drafted_at is None:
         drafted_at = pd.Timestamp(plan_date, tz="UTC") - pd.Timedelta(hours=10)   # 19:30 IST on D-1
     cur.execute(
         "INSERT INTO event (run_id, ts, kind, scope, source, payload) VALUES (%s,%s,'plan_drafted','all','gateway',%s)",
-        (run_id, drafted_at.to_pydatetime(), psycopg2.extras.Json({"plan_date": plan_date.isoformat(), "run_id": run_id})),
+        (run_id, drafted_at.to_pydatetime(), psycopg2.extras.Json({"plan_date": plan_date.isoformat(), "run_id": run_id,
+                                                     "controls": {p: pl.get("controls") for p, pl in plans.items()}})),
     )
     conn.commit()
     cur.close()

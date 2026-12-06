@@ -75,3 +75,4 @@ smart_dr:
   override_prob: 0.10          # household overrides an AC event
   pump_override_prob: 0.05     # household runs the pump at the usual time anyway
   shift_window_ist: [10, 15]   # LEO picks the 1-hour slot with the most forecast solar surplus
+  solar_shift_share: 0.3      # of pump / washer / EV owners with a free smart plug: evening run moved to LEO's 2-h midday slot (final design)

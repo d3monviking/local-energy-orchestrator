@@ -417,7 +417,10 @@ async def _auto_events(conn, c: _Ctx) -> list[dict]:
             slot = float(p["pump_slot_ist"])
             day = c.run["sim_start"].astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0)
             start = (day + timedelta(hours=slot)).astimezone(timezone.utc)
-            end, event_id, kind, notified, level = start + PUMP_BLOCK, "AUTO-PUMP", "pump_shift", ev["ts"], PUMP_FEE_PAISE_PER_DAY / 100
+            # solar_shift (final design): pump / washer / EV in a 2-h slot, smart plug free, no payment.
+            block = timedelta(hours=float(p.get("slot_hours", PUMP_BLOCK.total_seconds() / 3600)))
+            pay = 0.0 if p.get("kind") == "solar_shift" else PUMP_FEE_PAISE_PER_DAY / 100
+            end, event_id, kind, notified, level = start + block, "AUTO-PUMP", "pump_shift", ev["ts"], pay
         if c.cutoff < notified:
             continue                       # not announced yet
         if event_id in overrides:
@@ -856,7 +859,7 @@ async def demo_households(run_id: str = "normal") -> list[dict]:
         roles.append(("dr_participant", "Took part in tonight's power-saving request", [r[0] for r in dr]))
         pv = await conn.fetch("SELECT id FROM household WHERE has_pv ORDER BY pv_kwp DESC, id LIMIT 10")
         roles.append(("pv_home", "Rooftop solar home: earns for midday surplus", [r[0] for r in pv]))
-        for kind, key, role, text in (("dr_auto_shift", "pump_homes", "pump_home", "Smart pump: runs at midday on neighbourhood solar"),
+        for kind, key, role, text in (("dr_auto_shift", "pump_homes", "pump_home", "Smart plug: pump / washer / EV runs at midday on neighbourhood solar"),
                                       ("dr_auto_ac", "ac_homes", "ac_home", "AC in the automated power-saving event")):
             p = _payload(await conn.fetchval("SELECT payload FROM event WHERE run_id = $1 AND kind::text = $2 LIMIT 1",
                                              run_id, kind))

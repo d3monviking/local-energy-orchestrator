@@ -167,16 +167,16 @@ Recommendations are stored today as structured JSON (recommendation ID, DT, phas
 
 The whole system runs locally with one `docker compose up`: mock field devices, the edge gateway, the operator cloud and the web consoles, against a **closed-loop simulator**. All models execute for real; the consoles replay recorded runs from Postgres.
 
-Every LEO decision in a recorded run is made by the running edge gateway (`gateway/service.py`), not by the simulator. The simulator (`sim/loop.py`) owns the truth: loads, PV, outages, the three-phase power flow and fuse trips. The gateway sees that world only through real interfaces (`sim/field.py`). Sensor uplinks, including the busbar CT, and power-fail/restore events arrive over MQTT. It commands the inverters and the backup premise meters over Modbus. A DISCOM notice reaches it over REST. The clock is stepped in lockstep: the simulator publishes, jumps the clock, waits for the gateway's `leo/gateway/ack`, then advances the inverter physics. Baselines run the gateway in shadow mode, where it ingests but does not command. The gateway's live controller (`gateway/controller.py`) is the same code the year-long sweep (`eval/sweep.py`) uses, so the recorded demo and the headline numbers come from one engine.
+Every LEO decision in a recorded run is made by the running edge gateway (`gateway/service.py`), not by the simulator. The simulator (`sim/loop.py`) owns the truth: loads, PV, outages, the three-phase power flow and fuse trips. The gateway sees that world only through real interfaces (`sim/field.py`). Sensor uplinks, including the busbar CT, and power-fail/restore events arrive over MQTT. It commands the inverters and the backup premise meters over Modbus. A DISCOM notice reaches it over REST. The clock is stepped in lockstep: the simulator publishes, jumps the clock, waits for the gateway's `leo/gateway/ack`, then advances the inverter physics. Baselines run the gateway in shadow mode, where it ingests but does not command. The gateway's live controller (`gateway/controller.py`) is the same code the year-long sweep (`eval/sweep.py`) uses, so the recorded demo and the headline numbers come from one engine. The day-ahead plan runs the final design (`gateway/orchestrator/design.py`, sweep config `leo_60_15_pxgd_sun_nc`): IEX price-aware with the rating guard on ordinary days, plain peak shave on forecast peak days, night charging when the night is cheaper. The plan's price tilt and limits reach the gateway with the approved plan (`contracts/migrations/007_a_plan_controls.sql`). Settlement pays solar homes Rs 2 per rooftop kWh the battery absorbed; Stream 1 is off and plug homes are not paid.
 
 ### Recorded scenarios
 
 | Recording | What it shows |
 |---|---|
-| **Peak day, 27 Apr** — with and without LEO | The year's highest-demand day: forecast, plan, pump shift, AC event, SMS offers, live correction, escalations |
+| **Peak day, 27 Apr** — with and without LEO | The year's highest-demand day: forecast, plan (a forecast peak day, so plain peak shave), the solar-hours shift of plug homes' pump / washer / EV load, SMS offers, live correction, night charging if the night is cheaper, escalations |
 | **Announced load shedding** | DISCOM notice at 14:00 → Pre-outage → cut 19:40–21:10 → backup for 6 critical premises → staggered restoration |
 | **Unplanned outage** | Upstream fault at 19:40 with no warning: detection from sensors, backup from remaining charge |
-| **Sunny surplus day, 11 Feb** — with and without LEO | Midday overvoltage from rooftop solar; batteries soak up the surplus |
+| **Sunny surplus day, 11 Feb** — with and without LEO | Midday overvoltage from rooftop solar; batteries soak up the surplus; an ordinary day, so the plan follows IEX prices under the rating guard |
 
 ### Operator console (`/operator`)
 

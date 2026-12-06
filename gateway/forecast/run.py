@@ -51,6 +51,8 @@ from gateway.network_model import (
 )
 from gateway.orchestrator.planner_rules import IntervalForecast
 from gateway.orchestrator.planner_shave import plan_day
+from gateway.orchestrator.design import (FINAL_DESIGN, RATING_PF, day_controls, load_prices, night_charge_kw,
+                                       peak_day_threshold_kw)
 
 SOC_MIN, SOC_MAX, EFFICIENCY = 0.15, 0.90, 0.92
 
@@ -180,6 +182,9 @@ def run_day_ahead_plan(
     festivals_set: set,
     initial_soc_frac: float = 0.5,
     artifacts: dict | None = None,
+    design: dict | None = FINAL_DESIGN,
+    prices: dict[str, list[float]] | None = None,
+    peak_day_kw: float | None = None,
 ) -> dict[str, dict]:
     """NM->BO->OP: turn the forecast into per-phase violations and safe
     limits (network_model.py), then a draft battery plan (orchestrator).
@@ -190,6 +195,11 @@ def run_day_ahead_plan(
     per-bus voltages and transformer loading, and the safe limits - so the
     operator console can show *why* a plan says what it says. Previously
     all of this was computed and discarded.
+
+    `design` (gateway/orchestrator/design.py, default the final design): IEX price-aware shave with the rating
+    guard on ordinary days, plain shave on forecast peak days, night charging when the night is cheaper. None is
+    the plain peak shave. `prices` ({ISO date: 24 hourly Rs/kWh}, the plan date and the next) default to the IEX
+    table; `peak_day_kw` defaults to the top-20% evening peak of the load history.
     """
     target_ts = pd.date_range(
         pd.Timestamp(plan_date, tz="UTC") + pd.Timedelta(minutes=15), periods=96, freq="15min"
@@ -296,24 +306,54 @@ def run_day_ahead_plan(
     # the battery's job is the top of the load curve, which is where both
     # the overload and the worst voltage sit.
     local_hour = ((target_ts.hour + target_ts.minute / 60.0 + 5.5) % 24).to_numpy()
+    rating_kw_phase = transformer_kva / 3.0 * RATING_PF
+    if design:
+        if prices is None:
+            prices = load_prices(plan_date)
+        if peak_day_kw is None:
+            peak_day_kw = peak_day_threshold_kw(gross_load_history_by_phase)
+    ctl = day_controls(design, {p: quantiles_by_phase[p]["p50"].to_numpy() for p in PHASES}, local_hour,
+                       rating_kw_phase, prices or {}, plan_date, peak_day_kw)
     plans = {}
     for phase in PHASES:
         block = battery_by_phase[phase]
         reserve_floor_kwh = SOC_MIN * block["capacity_kwh"]
         p50 = quantiles_by_phase[phase]["p50"].to_numpy()
         setpoints = plan_day(p50, local_hour, block["capacity_kwh"], block["power_kw"], initial_soc_frac,
-                             SOC_MIN, SOC_MAX, EFFICIENCY)
+                             SOC_MIN, SOC_MAX, EFFICIENCY, ctl["price_shift_kw"], ctl["limit_kw"])
+        night = night_charge_kw(design, p50, local_hour, block["capacity_kwh"], block["power_kw"], SOC_MIN, SOC_MAX,
+                                EFFICIENCY, prices or {}, plan_date)
+        # Night charging never lifts the phase above its rating (or the guard): the live control enforces it on
+        # the measured load; the plan holds it on the forecast.
+        night_lim = ctl["limit_kw"] if ctl["limit_kw"] is not None else rating_kw_phase
         soc, plan_intervals = initial_soc_frac, []
-        for ts, sp, iv in zip(target_ts, setpoints, intervals_by_phase[phase]):
+        for k, (ts, sp, iv) in enumerate(zip(target_ts, setpoints, intervals_by_phase[phase])):
+            charge_lim = None
+            if night[k] < 0 and abs(sp) < 1e-9:
+                sp = -min(-night[k], max(0.0, night_lim - float(p50[k])))
+                charge_lim = night_lim
             sp = float(np.clip(sp, -iv.max_charge_kw, iv.max_discharge_kw))
+            if sp < 0:   # the pack's room, as the BMS will hold it
+                sp = -min(-sp, max(0.0, SOC_MAX - soc) * block["capacity_kwh"] / EFFICIENCY / 0.25)
             soc -= (sp / EFFICIENCY if sp > 0 else sp * EFFICIENCY) * 0.25 / block["capacity_kwh"]
-            plan_intervals.append({"ts_end": ts.strftime("%Y-%m-%dT%H:%M:%SZ"), "setpoint_kw": round(sp, 3),
-                                   "mode": "normal", "soc_target": round(soc, 4)})
+            row = {"ts_end": ts.strftime("%Y-%m-%dT%H:%M:%SZ"), "setpoint_kw": round(sp, 3),
+                   "mode": "normal", "soc_target": round(soc, 4)}
+            if ctl["price_shift_kw"] is not None:
+                row["price_shift_kw"] = round(float(ctl["price_shift_kw"][k]), 3)
+            if charge_lim is not None:
+                row["charge_limit_kw"] = round(charge_lim, 3)
+            plan_intervals.append(row)
         plans[phase] = {
             "run_id": run_id, "plan_date": plan_date.isoformat(), "phase": phase, "planner": "shave",
             "intervals": plan_intervals, "reserve_floor_kwh": reserve_floor_kwh,
             "forecast_p50_kw": [round(float(x), 3) for x in p50],
             "status": "draft", "approved_by": None, "approved_at": None,
+            "limit_kw": None if ctl["limit_kw"] is None else round(ctl["limit_kw"], 3),
+            "controls": {"design": ctl["design"], "peak_day": ctl["peak_day"], "notes": ctl["notes"],
+                         "forecast_evening_peak_kw": ctl.get("forecast_evening_peak_kw"),
+                         "peak_day_kw": ctl.get("peak_day_kw"), "prices_rs_per_kwh": ctl["prices_rs_per_kwh"],
+                         "night_charge_kwh": round(float(-sum(iv.get("charge_limit_kw") and iv["setpoint_kw"] or 0
+                                                              for iv in plan_intervals)) * 0.25, 2)},
         }
     if artifacts is not None:
         artifacts.update({"run_time": run_time, "predicted": predicted_rows, "intervals": interval_rows,
