@@ -3,6 +3,10 @@ Owner B (orchestration only — baselines.py/streams.py/budget.py/
 ledger.py are Owner A's pure functions, called here exactly as written).
 Build Specification v1.0 §12.1, §12.6.
 
+Final design (economics.yaml operator): Stream 1 is off and Stream 2 pays solar homes Rs 2 per rooftop kWh the
+battery absorbed (solar_contribution_payments); the solar-hours shift's plug homes are not paid. The older rules
+(Stream 1 absorption, Stream 2 discharge rebate) come back with operator.stream1 / stream2_basis.
+
 Settles one recorded day: DR incentives and Stream 1/2 from the 'normal'
 run's meter_interval + dispatch rows, backup fees from the 'outage'
 run's premise_meter rows, sized against a revenue-derived payout budget
@@ -43,6 +47,12 @@ CAPACITY_RS_PER_KW_YEAR = _ECON["dfpo"]["payment_rs_per_kw_year"]
 EVENING_ENERGY_RS_PER_KWH = _ECON["dfpo"]["evening_energy_rs_per_kwh"]
 PERIOD_DAYS = 30   # days one settled day stands for when sizing the monthly pool (see settle_normal_day)
 PUMP_FEE_RS_PER_MONTH = _ECON["smart_dr"]["pump_fee_rs_per_month"]
+# Final design (economics.yaml operator): Stream 1 off; Stream 2 pays solar homes a flat rate per rooftop kWh the
+# battery absorbed, up to the day's discharge (basis solar_contribution), as eval/economics.py counts it.
+STREAM1_ON = bool(_ECON["operator"].get("stream1", True))
+STREAM2_BASIS = _ECON["operator"].get("stream2_basis", "solar_contribution")
+_S2_RATE = _ECON["operator"].get("stream2_rate_rs_per_kwh")
+STREAM2_PAISE_PER_KWH = round(100 * (_ECON["tariffs"]["retail_rs_per_kwh"] if _S2_RATE is None else _S2_RATE))
 
 # The pooled streams' budget is a year's, not a day's. eval/sweep.py +
 # eval/economics.py size the year for the recommended design: revenue R,
@@ -62,6 +72,11 @@ def annual_stream_pool_paise() -> int | None:
         econ = json.loads(ECON_YEAR_PATH.read_text())
         arm = next(r for r in econ["results"] if r["config"] == econ["recommended"])
     except (OSError, ValueError, StopIteration, KeyError):
+        return None
+    from gateway.orchestrator.design import FINAL_DESIGN
+    if econ["recommended"] != FINAL_DESIGN["name"]:
+        # A sweep of an older design sizes the wrong pool (its streams paid differently): use the fallback.
+        print(f"{ECON_YEAR_PATH.name} is for {econ['recommended']}, not the final design {FINAL_DESIGN['name']}: ignored")
         return None
     budget_rs = float(arm["operator"]["budget"])
     dr_rs = float(arm["households"]["dr_incentives_rs"])
@@ -108,6 +123,8 @@ def settle_automated_dr(conn, run_id: str, plan_date: date_cls) -> tuple[pd.Data
                              "period_budget_paise": 0, "payout_scaling_factor": 1.0})
         else:
             kwh += float(payload.get("pump_kwh", 0.0))
+            if payload.get("kind") == "solar_shift":
+                continue      # final design: the smart plug is free and the home is not paid for the shift
             for hid in payload.get("pump_homes", []):
                 if (hid, "AUTO-PUMP") in overridden:
                     continue
@@ -118,6 +135,23 @@ def settle_automated_dr(conn, run_id: str, plan_date: date_cls) -> tuple[pd.Data
     cur.close()
     df = pd.DataFrame(rows)
     return df, int(df["amount_paise"].sum()) if len(df) else 0, kwh
+
+
+def solar_contribution_payments(absorbed: pd.DataFrame, discharge_kwh: float, paise_per_kwh: int) -> pd.DataFrame:
+    """Stream 2 on the solar contribution: each solar home's absorbed rooftop kWh (stream1_absorption_payments'
+    matching), paid at `paise_per_kwh`, all homes scaled down together if the day's absorbed kWh exceed what the
+    battery discharged (eval/economics.py: min(discharge, absorbed)). One ledger row per home and day."""
+    if not len(absorbed):
+        return absorbed
+    per_hh = absorbed.groupby("household_id").agg(matched_kwh=("matched_kwh", "sum"), date=("date", "first")).reset_index()
+    total = float(per_hh["matched_kwh"].sum())
+    scale = min(1.0, discharge_kwh / total) if total > 0 else 0.0
+    per_hh["matched_kwh"] = per_hh["matched_kwh"] * scale
+    per_hh["amount_paise"] = (per_hh["matched_kwh"] * paise_per_kwh).round().astype(int)
+    per_hh = per_hh[per_hh["amount_paise"] > 0]
+    return per_hh.assign(entry_type="absorption_payment", deficit_kwh=None, linked_event_id="STREAM2-SOLAR",
+                         rank_snapshot=None)[["household_id", "date", "entry_type", "deficit_kwh", "matched_kwh",
+                                              "amount_paise", "linked_event_id", "rank_snapshot"]]
 
 
 def db_connect():
@@ -198,20 +232,33 @@ def settle_normal_day(conn, plan_date: date_cls, feeder_phase_by_hhid: dict[str,
 
     export_df = _load_export_df(conn, run_id, feeder_phase_by_hhid)
     dispatch_df = _load_dispatch_df(conn, run_id)
-    stream1 = stream1_absorption_payments(dispatch_df, export_df, FEED_IN_TARIFF_PAISE_PER_KWH, TOD_RATE_PAISE_PER_KWH)
-    stream1_total_by_hh = stream1.groupby("household_id")["amount_paise"].sum() if len(stream1) else pd.Series(dtype=float)
-    print(f"Stream 1 (absorption): {len(stream1)} entries, {int(stream1['amount_paise'].sum()) if len(stream1) else 0} paise")
-
-    deficit_kwh = _load_deficit_kwh(conn, run_id)
     discharge_only_kwh = max(0.0, dispatch_df[dispatch_df["setpoint_kw"] > 0]["setpoint_kw"].sum() * 0.25)
-    near_miss_streak = pd.Series(0, index=deficit_kwh.index)
-    stream2 = stream2_discharge_rebate(
-        plan_date, deficit_kwh, stream1_total_by_hh, near_miss_streak,
-        battery_daily_discharge_kwh=discharge_only_kwh, pool_rate_paise_per_kwh=TOD_RATE_PAISE_PER_KWH,
-    )
-    print(f"Stream 2 (rebate): {len(stream2)} households reached, "
-          f"{int(stream2['amount_paise'].sum()) if len(stream2) else 0} paise, "
-          f"battery discharged {discharge_only_kwh:.2f}kWh today")
+    # The rooftop export the battery absorbed, matched to each exporting home pro rata in every charging interval.
+    absorbed = stream1_absorption_payments(dispatch_df, export_df, FEED_IN_TARIFF_PAISE_PER_KWH, TOD_RATE_PAISE_PER_KWH)
+    if STREAM1_ON:
+        stream1 = absorbed
+    else:
+        stream1 = absorbed.iloc[0:0]
+    stream1_total_by_hh = stream1.groupby("household_id")["amount_paise"].sum() if len(stream1) else pd.Series(dtype=float)
+    print(f"Stream 1 (absorption at the FiT/retail mean): {'on' if STREAM1_ON else 'off (economics.yaml operator.stream1)'}, "
+          f"{len(stream1)} entries, {int(stream1['amount_paise'].sum()) if len(stream1) else 0} paise")
+
+    if STREAM2_BASIS == "solar_contribution":
+        stream2 = solar_contribution_payments(absorbed, discharge_only_kwh, STREAM2_PAISE_PER_KWH)
+        absorbed_kwh = float(absorbed["matched_kwh"].sum()) if len(absorbed) else 0.0
+        print(f"Stream 2 (solar contribution, Rs {STREAM2_PAISE_PER_KWH / 100:.2f}/kWh): {stream2['household_id'].nunique() if len(stream2) else 0} "
+              f"solar homes, {float(stream2['matched_kwh'].sum()) if len(stream2) else 0:.2f} kWh paid of {absorbed_kwh:.2f} absorbed, "
+              f"{int(stream2['amount_paise'].sum()) if len(stream2) else 0} paise; battery discharged {discharge_only_kwh:.2f} kWh")
+    else:
+        deficit_kwh = _load_deficit_kwh(conn, run_id)
+        near_miss_streak = pd.Series(0, index=deficit_kwh.index)
+        stream2 = stream2_discharge_rebate(
+            plan_date, deficit_kwh, stream1_total_by_hh, near_miss_streak,
+            battery_daily_discharge_kwh=discharge_only_kwh, pool_rate_paise_per_kwh=TOD_RATE_PAISE_PER_KWH,
+        )
+        print(f"Stream 2 (discharge rebate): {len(stream2)} households reached, "
+              f"{int(stream2['amount_paise'].sum()) if len(stream2) else 0} paise, "
+              f"battery discharged {discharge_only_kwh:.2f}kWh today")
 
     # Revenue this day actually earned: the verified flexibility DELIVERED
     # TO THE GRID — the battery's own discharge, which is what the DISCOM
