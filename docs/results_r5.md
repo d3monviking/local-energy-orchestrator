@@ -626,3 +626,19 @@ The remaining open items are inputs, not levers (I.3 calibration; the research c
   - Pumps: yes. Best with a float controller and contactor, the plug only scheduling it.
   - E-scooters: yes, if the scooter is home at midday.
   - Washing machines: only machines with auto-restart, or a delay-start habit instead of a plug.
+
+### J.10 The final design on rebalanced DTs (2026-12-06)
+
+BESCOM rebalances phases on LEO's imbalance escalation (`cloud/imbalance.py`; scenarios `eval/scenarios_r3/r3_{region}_fixfd.yaml`
+= the `_fix` worlds with the 30% plug share). Same settings as J.5 (STD, DFPO Rs 2,000/kW-yr, operator at BESCOM's max fee).
+
+| region | DT failures, as is (no LEO -> LEO) | rebalanced (no LEO -> LEO) | op NPV / IRR rebalanced (as is) | BESCOM keeps @12% rebalanced (as is) |
+|---|---|---|---|---|
+| rural | 7.46 -> 1.17% | 3.81 -> 0.85% | 7.79 L / 20.3% (7.74 L) | 6.38 L (6.33 L) |
+| peri | 6.62 -> 1.75% | 3.59 -> 1.40% | 8.67 L / 21.3% (8.37 L) | 7.25 L (6.95 L) |
+| urban | 2.58 -> 1.39% | 2.60 -> 1.48% | 8.17 L / 20.7% (8.08 L) | 6.74 L (6.66 L) |
+
+Rebalancing halves rural and peri failures on its own; LEO cuts the rest; the money hardly moves, so the case does not
+depend on it. Urban is not helped (as in D). The rebalancing gain is an upper bound (I.1: the sweep ages the DT on the
+heaviest phase). The rating guard holds the price tilt under the rating; it does not remove all overload: what is left
+is evenings beyond the block's power or energy (peri 26,286 -> 7,038 kVAh/yr as is).
