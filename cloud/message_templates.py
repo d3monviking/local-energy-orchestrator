@@ -162,8 +162,8 @@ def _dr_auto_shift(f, at, lang):
     slot = fmt_hour(float(f["slot_ist"]), lang)
     day = fmt_day(f["day"], at, lang) if f.get("day") is not None else ("today" if lang == "en" else "ಇಂದು")
     if lang == "en":
-        return f"LEO: Your pump will run at {slot} {day} on neighbourhood solar, not in the evening. Reply STOP to run it as usual."
-    return f"LEO: {day} ನಿಮ್ಮ ಪಂಪ್ ಸಂಜೆಯ ಬದಲು {slot} ಕ್ಕೆ ನೆರೆಹೊರೆಯ ಸೌರ ವಿದ್ಯುತ್‌ನಲ್ಲಿ ಓಡುತ್ತದೆ. ಎಂದಿನಂತೆ ಓಡಿಸಲು STOP ಎಂದು ಉತ್ತರಿಸಿ."
+        return f"LEO: Your smart plug will run your pump, washing machine or EV at {slot} {day} on neighbourhood solar, not in the evening. Reply STOP to run it as usual."
+    return f"LEO: {day} ನಿಮ್ಮ ಪಂಪ್, ವಾಷಿಂಗ್ ಮೆಷಿನ್ ಅಥವಾ EV ಸಂಜೆಯ ಬದಲು {slot} ಕ್ಕೆ ನೆರೆಹೊರೆಯ ಸೌರ ವಿದ್ಯುತ್‌ನಲ್ಲಿ ಓಡುತ್ತದೆ. ಎಂದಿನಂತೆ ಓಡಿಸಲು STOP ಎಂದು ಉತ್ತರಿಸಿ."
 
 
 def _dr_auto_ac(f, at, lang):
