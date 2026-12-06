@@ -354,3 +354,33 @@ Used (docs/results_r5.md section I): pre-tax equity IRR at 70:30, debt at 10.5-1
 | Storage geyser standing loss when heated at midday for the next morning | 0.8 kWh/day | ASSUMPTION (verify vs BEE star-rating standing-loss limits, 15-25 L tank) |
 | Geyser shift overridden (water reheated in the morning anyway) | 10% of days | ASSUMPTION |
 | Geyser shift headroom | moves only while the phase's p90 forecast in the slot stays under 90% of rating | Design choice (`eval/sweep.GEYSER_HEADROOM`) |
+
+## Research checks, 2026-12-06 (Claude web search; owner to confirm the unresolved ones)
+- **Rooftop metering, Karnataka (resolved).**
+  - Source: KERC (Grid Interactive DSPV Plants) Regulations 2026, notified 19.08.2026 (Gazette 24.08.2026), Reg. 4.1.1.
+  - Net metering is open to all consumer categories, domestic included. Net billing and gross metering are also allowed.
+  - Under net metering (Reg. 5.1), export first offsets the home's own consumption in the billing month, at retail value. Only the monthly excess is bought at the PPA tariff.
+  - So a solar home's export is already credited by BESCOM; LEO's ₹2/kWh (Stream 2) comes on top of that.
+  - Export tariff: KERC DSPV tariff order dated 25.08.2026, valid 25.08.2026 to 30.06.2029. Domestic 1–10 kW pays ₹3.89/kWh without subsidy. With PM Surya Ghar subsidy it pays ₹1.96 (1–2 kW), ₹2.14 (2–3 kW) or ₹2.58 (above 3 kW).
+  - `economics.yaml feed_in_tariff_rs_per_kwh` moved 2.93 → 2.58. It is unused while Stream 1 is off.
+- **Geyser standing loss (partly resolved).**
+  - The BEE rating is kWh per 24 h at a 45 °C temperature difference.
+  - Revised schedule valid 1.07.2026 to 31.12.2027, per secondary sources (evtlindia, vsctimes):
+    - 15 L: 5-star ≤0.346; 1-star ≤0.507.
+    - 25 L: 5-star ≤0.423 (one source only).
+  - For about 18 h of storage that is roughly 0.3–0.5 kWh, so 0.8 kWh is conservative. It does not change J.8: the headroom guard was the binding limit.
+- **Smart-plug / switch uptake (risk).**
+  - The IGC/Tata Power trial (Khanna, Martin, Muûls; LSE summary) reports about 1% of contacted households signed up, even with a free switch.
+  - The TPDDL BDR 48% figure is participation per event among already-enrolled homes, not uptake.
+  - The 30% `solar_shift_share` has no Indian source. The solar shift is ₹0.1 / 0.4 / 0.9 L of the final NPV (rural / peri / urban, J.3), and most of that goes at ~1% uptake.
+- **PV yield (checked).**
+  - Generic India figure: ~4 kWh/kWp/day (1,400–1,600 kWh/yr). Karnataka CUF 19% gives ~4.6.
+  - One Bengaluru owner log: ~4.8 over 6 months of 2023.
+  - The model's ~4.0 (1,460 kWh/kWp/yr) is at the conservative end. It matters only with more rooftop solar (pv20).
+- **SLDC/REMC renewables forecasts (unresolved).**
+  - Generators must send day-ahead forecasts to the SLDC under the KERC DSM Regulations 2026 (gazetted 22.06.2026).
+  - No public posting was found; kptclsldc.in has a REMC tab. Only J.7, an optional item, depends on this.
+- **BESCOM domestic tariff (unresolved).**
+  - The KERC retail tariff order of 27.03.2025 (FY26–FY28) could not be fetched (403).
+  - Aggregator sites contradict each other (flat ₹5.80–5.90, or slabs).
+  - Reported: fixed charge ₹145/kW (FY26), +₹5 (FY27); 56 paise/unit true-up from 1.05.2026 to 30.04.2027.

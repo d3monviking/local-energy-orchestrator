@@ -17,7 +17,7 @@ operator:
   # Share of realised revenue paid out to households (Architecture §12.2).
   stream1: false                      # 2026-12-05: Stream 1 off; Stream 2 on the solar contribution pays absorbed rooftop kWh once, at retail
   stream2_basis: solar_contribution   # owner's decision 2026-12-04: households are rebated for the rooftop solar the battery absorbed, not all discharge ('discharge' = old rule)
-  stream2_rate_rs_per_kwh: 2.0        # Rs per absorbed rooftop kWh paid to solar homes; owner decision 2026-12-06 (null = retail 8). Below the 2.93 FiT
+  stream2_rate_rs_per_kwh: 2.0        # Rs per absorbed rooftop kWh paid to solar homes; owner decision 2026-12-06 (null = retail 8). Near the subsidised FiT (1.96-2.58), below the unsubsidised 3.89
   alpha: 0.20                         # design choice: a deal exists up to ~29% for the recommended design (eval/economics.py max_alpha_for_deal); DR incentives are paid first regardless
 
 operating_model:
@@ -60,7 +60,7 @@ tariffs:
   tod_solar_rebate_pct: 20            # web: solar-hour tariff >= 20% below normal
   peak_hours_ist: [18, 23]            # research: IEX evening peak 18:00-23:00
   solar_hours_ist: [10, 16]           # research: midday surplus window 10:00-14:00 (charging runs to 16:00)
-  feed_in_tariff_rs_per_kwh: 2.93     # web: KERC proposed tariff for PM Surya Ghar rooftop >3 kW
+  feed_in_tariff_rs_per_kwh: 2.58     # KERC DSPV tariff order 25.08.2026 (valid to 30.06.2029): domestic 1-10 kW with PM Surya Ghar subsidy, >3 kW (1.96 / 2.14 for 1-2 / 2-3 kW; 3.89 without subsidy). Unused while stream1 is off
   # Household side, if ToD reaches LT domestic (research: amended Rights of
   # Consumers Rules let domestic consumers save up to 20% by shifting to
   # solar hours; KERC today enforces ToD only for HT > 500 kVA).
