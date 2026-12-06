@@ -65,4 +65,8 @@ export const RUN_LABELS: Record<string, Record<Lang, string>> = {
   load_shedding: { en: 'Scheduled power cut', kn: 'ನಿಗದಿತ ವಿದ್ಯುತ್ ಕಡಿತ' },
   surplus: { en: 'Sunny day with LEO', kn: 'LEO ಜೊತೆ ಬಿಸಿಲಿನ ದಿನ' },
   surplus_baseline: { en: 'Sunny day without LEO', kn: 'LEO ಇಲ್ಲದ ಬಿಸಿಲಿನ ದಿನ' },
+  price_day: { en: 'Ordinary day with LEO', kn: 'LEO ಜೊತೆ ಸಾಮಾನ್ಯ ದಿನ' },
+  price_day_baseline: { en: 'Ordinary day without LEO', kn: 'LEO ಇಲ್ಲದ ಸಾಮಾನ್ಯ ದಿನ' },
+  night_charge: { en: 'Night-charging day with LEO', kn: 'LEO ಜೊತೆ ರಾತ್ರಿ ಚಾರ್ಜಿಂಗ್ ದಿನ' },
+  night_charge_baseline: { en: 'Night-charging day without LEO', kn: 'LEO ಇಲ್ಲದ ರಾತ್ರಿ ಚಾರ್ಜಿಂಗ್ ದಿನ' },
 };

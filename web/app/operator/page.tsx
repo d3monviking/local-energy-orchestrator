@@ -29,6 +29,8 @@ const SCENARIOS: { id: string; label: string; withLeo: string; withoutLeo?: stri
   { id: "shed", label: "Announced load shedding, 27 Apr", withLeo: "load_shedding" },
   { id: "outage", label: "Unplanned outage, 27 Apr", withLeo: "outage" },
   { id: "sunny", label: "Sunny surplus day, 11 Feb", withLeo: "surplus", withoutLeo: "surplus_baseline" },
+  { id: "price", label: "Ordinary day on IEX prices, 12 Nov", withLeo: "price_day", withoutLeo: "price_day_baseline" },
+  { id: "night", label: "Night-charging day, 13 Jan", withLeo: "night_charge", withoutLeo: "night_charge_baseline" },
 ];
 const MODE_LABEL: Record<string, string> = {
   normal: "Normal", pre_outage: "Pre-outage", backup: "Backup", restoration: "Restoration",
@@ -177,7 +179,6 @@ export default function OperatorHome() {
       if (chg.length) parts.push(`charging on ${chg.join(", ")}`);
       const drw = activeItems.find((x) => x.kind === "dr_window");
       if (drw) parts.push(`DR window open on phase ${drw.meta.phase}`);
-      if (activeItems.some((x) => x.kind === "dr_auto_ac")) parts.push("enrolled ACs cycled down");
       return parts.length ? `LEO now: ${parts.join("; ")}.` : "LEO: no battery or DR action this interval.";
     })();
 
@@ -276,7 +277,7 @@ export default function OperatorHome() {
           LEO mode <span className="font-medium text-[var(--leo-text)]">{run?.leo_enabled ? MODE_LABEL[currentMode] ?? currentMode : "Off"}</span>
         </span>
         {planStatus && (
-          <Link href={`/operator/plan${scenario.withLeo === "surplus" ? "?run=surplus" : ""}`}
+          <Link href={`/operator/plan${["surplus", "price_day", "night_charge"].includes(scenario.withLeo) ? `?run=${scenario.withLeo}` : ""}`}
             className={`rounded-md border px-3 py-1.5 text-sm hover:bg-[var(--leo-panel-raised)] ${planStatus === "pending" ? "border-[var(--leo-warn)] text-[var(--leo-warn)]" : planStatus === "rejected" ? "border-[var(--leo-bad-fill)] text-[var(--leo-bad)]" : "border-[var(--leo-border)]"}`}>
             Day plan: <span className="font-medium">{planStatus === "approved" ? "approved" : planStatus === "rejected" ? "rejected" : "needs your decision"}</span> ›
           </Link>

@@ -9,6 +9,10 @@ export const RUN_LABEL: Record<string, string> = {
   outage: "Unplanned outage, 27 Apr",
   surplus: "Sunny surplus day, 11 Feb, with LEO",
   surplus_baseline: "Sunny surplus day, 11 Feb, without LEO",
+  price_day: "Ordinary day on IEX prices, 12 Nov, with LEO",
+  price_day_baseline: "Ordinary day on IEX prices, 12 Nov, without LEO",
+  night_charge: "Night-charging day, 13 Jan, with LEO",
+  night_charge_baseline: "Night-charging day, 13 Jan, without LEO",
 };
 
 /** The selected recording, kept in ?run= so a view can be linked to and reloaded. */

@@ -6,7 +6,7 @@ import { formatRupees } from "@/lib/format";
 
 const wholeRupees = (rs: number) => `₹${Math.round(rs).toLocaleString("en-IN")}`;
 
-const RUNS = ["normal", "load_shedding", "outage", "surplus"];
+const RUNS = ["normal", "load_shedding", "outage", "surplus", "price_day", "night_charge"];
 
 type LedgerRow = {
   household_id: string; date: string; entry_type: string; deficit_kwh: number | null;
@@ -31,7 +31,7 @@ type LedgerResponse = {
 };
 
 const STREAMS: { key: string; label: string; note: string }[] = [
-  { key: "dr_incentive", label: "Demand response", note: "Per event, for pumps moved, ACs eased and SMS offers kept. Paid first." },
+  { key: "dr_incentive", label: "Demand response", note: "Per SMS event, to each home that cut its evening use: what the saved units were worth at that hour's IEX price, or the offer if higher. Paid first." },
   { key: "absorption_payment", label: "Solar stored, ₹2/unit", note: "₹2 for each unit of rooftop solar the batteries store, on top of BESCOM net metering." },
   { key: "backup_fee", label: "Backup power", note: "Charged to critical premises for power during an outage." },
 ];

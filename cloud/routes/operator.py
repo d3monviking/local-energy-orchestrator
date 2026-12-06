@@ -82,9 +82,10 @@ async def plan_for_run(run_id: str) -> dict:
                                           "forecast_evening_peak_kw")} if first else None
     if controls is not None:
         controls["night_charge_kwh"] = {ph: (c or {}).get("night_charge_kwh") for ph, c in ctl.items()}
-        # Peak days plan without prices; the console still draws the day's IEX curve, marked as not used.
+        # Peak days plan without prices; the console still draws the IEX curve, marked as not used. The curve is each
+        # interval's own market price (the night after midnight IST is the next date's, which night charging buys at).
         controls["prices_used"] = controls["prices_rs_per_kwh"] is not None
-        if not controls["prices_used"] and rows:
+        if rows:
             controls["prices_rs_per_kwh"] = _interval_prices([r["ts_end"] for r in rows if r["phase"] == rows[0]["phase"]])
     return {"run_id": run_id, "status": status, "decisions": history, "controls": controls,
             "phases": list(by_phase.values())}

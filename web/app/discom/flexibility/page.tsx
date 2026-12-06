@@ -31,7 +31,7 @@ export default function Flexibility() {
             <Tile label="Verified at the transformer" value={`${peak.toFixed(1)} kW`} tone={peak > 0 ? "ok" : undefined} sub="Best event, against the same day without LEO" />
             <Tile label="Battery discharged" value={`${data.battery_discharged_kwh.toFixed(0)} kWh`} />
             <Tile label="Demand-response events" value={String(data.events.length)} sub="SMS offers" />
-            <Tile label="Automated actions" value={String(data.automated.length)} sub="AC and pump events" />
+            <Tile label="Automated actions" value={String(data.automated.length)} sub="Smart-plug shifts" />
           </Metrics>
           <Section title="Per event" note="Each SMS offer, and what it took off the transformer peak." flush footer={<><span className="font-medium text-[var(--leo-text)]">How it is measured. </span>{data.baseline_method}</>}>
             {data.events.length === 0 && <p className="px-5 py-4 text-sm text-[var(--leo-text-dim)]">No demand-response events in this recording.</p>}
@@ -59,11 +59,11 @@ export default function Flexibility() {
             )}
           </Section>
           {data.automated.length > 0 && (
-            <Section title="Automated demand response" note="Actions LEO took on enrolled AC and pump loads without an SMS offer." flush>
+            <Section title="Automated demand response" note="Smart plugs moving enrolled homes' pumps, washers and EVs to the midday solar slot, without an SMS offer or payment." flush>
               <ul className="leo-rows text-sm">{data.automated.map((a, i) => (
                 <li key={i} className="grid gap-x-6 sm:grid-cols-[9rem_minmax(0,1fr)]">
                   <span className="tabular-nums font-medium">{ist(a.ts)} IST</span>
-                  <span>{a.kind === "dr_auto_ac" ? `AC event: ${a.ac_homes?.length ?? 0} homes, ${(a.ac_kw ?? 0).toFixed(1)} kW cut in total` : `Pump shift: ${a.pump_homes?.length ?? 0} homes, ${(a.pump_kwh ?? 0).toFixed(1)} kWh moved in total`}</span>
+                  <span>{a.kind === "dr_auto_ac" ? `AC event: ${a.ac_homes?.length ?? 0} homes, ${(a.ac_kw ?? 0).toFixed(1)} kW cut in total` : `Smart-plug shift (pumps, washers, EVs): ${a.pump_homes?.length ?? 0} homes, ${(a.pump_kwh ?? 0).toFixed(1)} kWh moved to midday`}</span>
                 </li>))}</ul>
             </Section>
           )}

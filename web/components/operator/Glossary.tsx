@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 
 const RUN_TEXT: Record<string, string> = {
   normal:
-    "The year's peak-demand day (27 Apr) with LEO running: forecast the evening before, battery plan approved, pumps moved to midday, ACs eased and SMS offers sent for the evening, live correction on the day, and whatever LEO can't fix sent to the DISCOM.",
+    "The year's peak-demand day (27 Apr) with LEO running: forecast the evening before; a forecast peak day, so the battery plainly shaves the evening peak instead of following prices; plan approved; smart plugs move pumps, washers and EVs to a midday solar slot; SMS offers for any evening load still above the rating; live correction on the day; and whatever LEO can't fix sent to the DISCOM.",
   baseline:
     "The exact same day and households with LEO switched off — no battery, no DR. Compare it with 'with LEO' to see what LEO actually changed.",
   load_shedding:
@@ -14,8 +14,14 @@ const RUN_TEXT: Record<string, string> = {
   outage:
     "Same peak day, but at 19:40 IST an upstream fault cuts power with no warning — nothing could have predicted it. LEO detects it from its sensors, switches to backup, and powers the six registered critical premises from whatever charge the batteries happen to have left after the evening peak.",
   surplus:
-    "A sunny, mild day (11 Feb) with low demand. Rooftop solar exports more than the neighbourhood uses, pushing midday voltage above the limit. LEO charges the batteries to soak up the surplus.",
-  surplus_baseline: "The same sunny day with LEO off — the solar surplus has nowhere to go.",
+    "The sunniest day of the year for rooftop export (11 Feb). At midday the solar homes export more than their neighbours use; LEO charges the batteries from it, in the day's cheapest IEX hours, and gives it back in the evening peak. Each solar home is paid ₹2 for every unit the batteries store.",
+  surplus_baseline: "The same sunny day with LEO off: the midday export flows back up through the transformer, and the evening peak is as high as ever.",
+  price_day:
+    "An ordinary day (12 Nov). The battery follows the day's IEX prices: it charges in the cheapest midday hours and discharges in the dearest evening ones, and the rating guard stops that from ever pushing a phase over its rating.",
+  price_day_baseline: "The same ordinary day with LEO off.",
+  night_charge:
+    "A winter day (13 Jan) whose coming night is cheaper on the IEX than the next midday, so the battery buys its charge in the cheapest night hours, never lifting a phase above its rating, and leaves room for the next day's rooftop solar.",
+  night_charge_baseline: "The same winter day with LEO off.",
 };
 
 const TERMS: [string, string][] = [
@@ -26,7 +32,7 @@ const TERMS: [string, string][] = [
   ["Unplanned outage", "A fault cuts power with no warning. Can't be predicted — only detected and reacted to."],
   ["Backup / anti-islanding", "When the grid fails, inverters disconnect from it (so line workers aren't electrocuted) and the battery powers only the registered critical premises (e.g. a clinic) on a separate circuit."],
   ["Battery dispatch", "Discharging pushes power into the line and lifts sagging voltage / relieves the transformer; charging absorbs surplus solar and lowers high voltage."],
-  ["DR (demand response)", "Asking or paying households to use less in a time window. Automatic for enrolled devices (pumps moved to midday, ACs cycled down) and by SMS offer for everyone else. LEO learns over time who responds to what."],
+  ["DR (demand response)", "Asking or paying households to use less in a time window. Every day, free smart plugs run enrolled homes' pumps, washing machines and EVs at midday on solar instead of the evening, with no payment. If the evening is still forecast over the rating, others get an SMS offer and are paid at least what their saved units were worth at the IEX price. LEO learns over time who responds to what."],
   ["Live correction", "Every 15 minutes LEO reads its own sensors. If the transformer or a far-end voltage is heading out of limits, it changes the battery setpoint from the plan (shaving the peak, soaking up surplus solar), always within the network's safe limit."],
   ["P50 and P90", "P50 is the most likely load. P90 is a bad-but-plausible day, exceeded only 1 day in 10. LEO raises warnings against P90 so it is not surprised; the battery schedule follows P50 and live correction covers the difference."],
   ["Sent to DISCOM (escalation)", "When LEO's battery and DR can't close a problem, it sends the DISCOM a recommendation (e.g. raise the transformer tap)."],

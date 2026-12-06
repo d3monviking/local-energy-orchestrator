@@ -7,11 +7,13 @@ import { fmtTime, ms, type Forecast, type PredictedEvent, type RunMeta } from "@
 const CLOUD_API_URL = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:8030";
 const PHASES = ["R", "Y", "B"] as const;
 
-/** The two recorded days that have a day-ahead plan of their own. The
+/** The recorded days that have a day-ahead plan of their own. The
  *  load-shedding and outage runs reuse the peak day's plan. */
 const DAYS = [
   { run: "normal", label: "Peak day" },
   { run: "surplus", label: "Sunny day" },
+  { run: "price_day", label: "Ordinary day, IEX prices" },
+  { run: "night_charge", label: "Night-charging day" },
 ];
 
 type PlanPhase = {
@@ -20,7 +22,22 @@ type PlanPhase = {
   reserve_kwh: number;
   approved_at: string | null;
   approved_by: string | null;
-  intervals: { ts_end: string; setpoint_kw: number; mode: string }[];
+  /** The rating guard (kW per phase) on an ordinary day; null on a forecast peak day (plain shave). */
+  limit_kw: number | null;
+  intervals: { ts_end: string; setpoint_kw: number; mode: string; charge_limit_kw: number | null }[];
+};
+/** The final design's day controls, as the day-ahead job drew up the plan (GET /api/plan). */
+type Controls = {
+  design: string;
+  peak_day: boolean;
+  notes: string[];
+  /** Each interval's IEX day-ahead price, ₹/kWh, in plan order. */
+  prices_rs_per_kwh: (number | null)[] | null;
+  /** false on a forecast peak day: the plan shaved the peak and ignored prices. */
+  prices_used: boolean;
+  peak_day_kw: number | null;
+  forecast_evening_peak_kw: number | null;
+  night_charge_kwh: Record<string, number | null>;
 };
 type DrOffer = { household_id: string; level: number; is_holdout: boolean };
 type DrEvent = { event_id: string; phase: string; window_start: string; window_end: string; target_kw: number; n_offers: number; n_holdout: number; offers: DrOffer[] };
@@ -40,8 +57,28 @@ const PLANNER_TEXT: Record<string, string> = {
   shave: "Peak shaving: charge from midday solar, discharge through the evening peak",
 };
 
+/** What the final design did with the day, in one sentence. */
+function controlsText(c: Controls | null, nightKwh: number) {
+  if (!c) return null;
+  const night = nightKwh > 0.5 ? ` The coming night is cheaper than the next midday, so the batteries also buy ${nightKwh.toFixed(0)} kWh at night.` : "";
+  if (c.peak_day)
+    return `Forecast peak day: the evening is forecast at ${c.forecast_evening_peak_kw?.toFixed(0)} kW, in the top fifth of days (above ${c.peak_day_kw?.toFixed(0)} kW), so the batteries plainly shave the peak and ignore prices.${night}`;
+  return `Ordinary day: the batteries follow IEX prices, charging in the cheapest hours and discharging in the dearest, and the rating guard stops that from ever pushing a phase over its rating.${night}`;
+}
+
 function istDate(ts: string, opts: Intl.DateTimeFormatOptions) {
   return new Date(ts).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", ...opts });
+}
+
+function fmtSlot(h: number) {
+  return `${String(Math.floor(h)).padStart(2, "0")}:${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
+}
+
+/** "8 pumps, 2 washers, 1 EV" from the shift's homes_by_appliance (a home can have more than one). */
+function applianceText(by?: Record<string, number>) {
+  if (!by) return "pumps";
+  const name: Record<string, [string, string]> = { pump: ["pump", "pumps"], washer: ["washer", "washers"], ev: ["EV", "EVs"] };
+  return Object.entries(by).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${name[k]?.[n === 1 ? 0 : 1] ?? k}`).join(", ") || "none";
 }
 
 function kw(v: number, d = 1) {
@@ -61,7 +98,7 @@ function describe(v: number) {
 
 /* ------------------------------------------------------------------ chart */
 
-function PhaseChart({ rows, rating, events }: { rows: Row[]; rating: number; events: PredictedEvent[] }) {
+function PhaseChart({ rows, rating, events, guard }: { rows: Row[]; rating: number; events: PredictedEvent[]; guard: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
@@ -165,7 +202,7 @@ function PhaseChart({ rows, rating, events }: { rows: Row[]; rating: number; eve
         <polyline points={line("after")} fill="none" stroke="#e6edf3" strokeWidth={2} />
 
         <line x1={PL} x2={W - PR} y1={y(rating)} y2={y(rating)} stroke="#e0473e" strokeWidth={1.2} strokeDasharray="6 4" />
-        <text x={W - PR} y={y(rating) - 6} fontSize={12} textAnchor="end" fill="#ff8a82">phase rating {rating.toFixed(1)} kW</text>
+        <text x={W - PR} y={y(rating) - 6} fontSize={12} textAnchor="end" fill="#ff8a82">phase rating {rating.toFixed(1)} kW{guard ? " · rating guard on" : ""}</text>
         {showNegRating && (
           <>
             <line x1={PL} x2={W - PR} y1={y(-rating)} y2={y(-rating)} stroke="#e0473e" strokeWidth={1.2} strokeDasharray="6 4" />
@@ -217,28 +254,28 @@ function Legend() {
 
 /* ----------------------------------------------------------- price curve */
 
-type Prices = { date: string; hours: { hour_ist: number; rs_per_kwh: number }[] };
+/** One point per 15-minute interval of the plan (05:30 to 05:30 IST): its IEX price and the batteries' kW over all
+ *  phases (+ discharging, − charging). */
+type PricePoint = { ts: string; rs: number; battKw: number };
 
-function istHour(ts: string) {
-  // An interval ending at ts covers the 15 minutes before it.
-  return Number(new Date(ms(ts) - 60_000).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false })) % 24;
-}
-
-/** The day's IEX prices, hour by hour, with the hours the batteries charge
- *  and discharge marked, so the operator can see the plan buys low and
- *  covers the expensive evening. */
-function PriceChart({ prices, battKwh }: { prices: Prices; battKwh: number[] }) {
+/** The IEX price through the plan's day, each interval at its own date's price (the hours after midnight are the next
+ *  day's, which night charging buys at), with the intervals the batteries charge and discharge marked. Greyed and
+ *  dashed when the plan did not use prices (a forecast peak day). */
+function PriceChart({ points, used }: { points: PricePoint[]; used: boolean }) {
   const W = 960, PL = 52, PR = 12, TOP = 18, MAIN = 150, AXIS = 22;
   const H = TOP + MAIN + AXIS;
-  const hi = Math.max(...prices.hours.map((h) => h.rs_per_kwh)) * 1.1;
-  const slot = (W - PL - PR) / 24;
+  if (points.length === 0) return null;
+  const hi = Math.max(...points.map((p) => p.rs)) * 1.1;
+  const slot = (W - PL - PR) / points.length;
   const y = (v: number) => TOP + MAIN - (v / hi) * MAIN;
   const step = hi > 12 ? 4 : 2;
   const yTicks: number[] = [];
   for (let v = 0; v <= hi; v += step) yTicks.push(v);
+  const line = points.map((p, i) => `${PL + i * slot},${y(p.rs)} ${PL + (i + 1) * slot},${y(p.rs)}`).join(" ");
+  const lo = Math.min(...points.map((p) => p.rs));
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img"
-      aria-label={`IEX day-ahead price for ${prices.date}, from ₹${Math.min(...prices.hours.map((h) => h.rs_per_kwh)).toFixed(2)} to ₹${Math.max(...prices.hours.map((h) => h.rs_per_kwh)).toFixed(2)} per kWh`}>
+      aria-label={`IEX day-ahead price through the plan's day, from ₹${lo.toFixed(2)} to ₹${Math.max(...points.map((p) => p.rs)).toFixed(2)} per kWh${used ? "" : ", not used by this plan"}`}>
       {yTicks.map((v) => (
         <g key={v}>
           <line x1={PL} x2={W - PR} y1={y(v)} y2={y(v)} stroke="var(--leo-border)" strokeWidth={v === 0 ? 1.2 : 0.6} />
@@ -246,22 +283,21 @@ function PriceChart({ prices, battKwh }: { prices: Prices; battKwh: number[] }) 
         </g>
       ))}
       <text x={4} y={TOP + 4} fontSize={12} fill="var(--leo-text-dim)">₹/kWh</text>
-      {prices.hours.map((h) => {
-        const b = battKwh[h.hour_ist] ?? 0;
-        const x = PL + h.hour_ist * slot + 2;
-        const w = slot - 4;
-        const top = y(h.rs_per_kwh);
-        return b > 0.05 ? (
-          <rect key={h.hour_ist} x={x} y={top} width={w} height={TOP + MAIN - top} fill="var(--leo-battery)" />
-        ) : b < -0.05 ? (
-          <rect key={h.hour_ist} x={x + 0.5} y={top} width={w - 1} height={TOP + MAIN - top} fill="rgb(63 198 198 / 0.18)" stroke="var(--leo-battery)" strokeWidth={0.8} />
-        ) : (
-          <rect key={h.hour_ist} x={x} y={top} width={w} height={TOP + MAIN - top} fill="var(--leo-panel-raised)" stroke="var(--leo-border)" strokeWidth={0.8} />
-        );
+      {points.map((p, i) => {
+        const x = PL + i * slot;
+        const top = y(p.rs);
+        if (p.battKw > 0.05) return <rect key={i} x={x} y={top} width={slot} height={TOP + MAIN - top} fill="var(--leo-battery)" opacity={used ? 1 : 0.5} />;
+        if (p.battKw < -0.05) return <rect key={i} x={x} y={top} width={slot} height={TOP + MAIN - top} fill="rgb(63 198 198 / 0.18)" />;
+        return null;
       })}
-      {[0, 3, 6, 9, 12, 15, 18, 21].map((hr) => (
-        <text key={hr} x={PL + hr * slot} y={H - 4} fontSize={12} textAnchor="middle" fill="var(--leo-text-dim)">{String(hr).padStart(2, "0")}:00</text>
-      ))}
+      <polyline points={line} fill="none" stroke={used ? "var(--leo-text)" : "var(--leo-text-dim)"} strokeWidth={1.6}
+        strokeDasharray={used ? undefined : "5 4"} />
+      {points.map((p, i) => {
+        const h = Number(new Date(ms(p.ts) - 15 * 60_000).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }).replace(":", ""));
+        return h % 300 === 0 ? (
+          <text key={i} x={PL + i * slot} y={H - 4} fontSize={12} textAnchor="middle" fill="var(--leo-text-dim)">{String(h / 100).padStart(2, "0")}:00</text>
+        ) : null;
+      })}
     </svg>
   );
 }
@@ -280,7 +316,7 @@ export default function PlanReview() {
   const [predicted, setPredicted] = useState<PredictedEvent[]>([]);
   const [runEvents, setRunEvents] = useState<RunEvent[]>([]);
   const [dr, setDr] = useState<DrEvent[]>([]);
-  const [prices, setPrices] = useState<Prices | null>(null);
+  const [controls, setControls] = useState<Controls | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -305,6 +341,7 @@ export default function PlanReview() {
       ]);
       setMeta((cat as RunMeta[]).find((m) => m.run_id === run) ?? null);
       setPlan(p.phases);
+      setControls(p.controls ?? null);
       setStatus(p.status ?? (p.phases[0]?.approved_at ? "approved" : "pending"));
       setDecisions(p.decisions ?? []);
       setForecast(f);
@@ -336,38 +373,29 @@ export default function PlanReview() {
     return out;
   }, [plan, forecast]);
 
-  // The plan's date in IST, for the price curve. A missing date leaves the section out.
-  const planDate = plan?.[0]?.intervals.length
-    ? new Date(ms(plan[0].intervals[Math.floor(plan[0].intervals.length / 2)].ts_end)).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
-    : null;
-  useEffect(() => {
-    setPrices(null);
-    if (!planDate) return;
-    let live = true;
-    fetch(`${CLOUD_API_URL}/api/prices/${planDate}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((p) => { if (live) setPrices(p); })
-      .catch(() => {});
-    return () => { live = false; };
-  }, [planDate]);
-
-  /** Battery energy per IST hour over all phases: + discharging, − charging. */
-  const battKwh = useMemo(() => {
-    const out = new Array<number>(24).fill(0);
-    for (const p of plan ?? []) for (const iv of p.intervals) out[istHour(iv.ts_end)] += iv.setpoint_kw * 0.25;
-    return out;
-  }, [plan]);
+  /** The price curve's points: each interval's IEX price and the batteries' planned kW over all phases. */
+  const pricePoints = useMemo<PricePoint[]>(() => {
+    const px = controls?.prices_rs_per_kwh;
+    if (!plan?.[0] || !px) return [];
+    return plan[0].intervals.flatMap((iv, i) => {
+      const rs = px[i];
+      if (rs == null) return [];
+      const battKw = plan.reduce((s, p) => s + (p.intervals[i]?.setpoint_kw ?? 0), 0);
+      return [{ ts: iv.ts_end, rs, battKw }];
+    });
+  }, [plan, controls]);
 
   const priceSummary = useMemo(() => {
-    if (!prices) return null;
     let inKwh = 0, inRs = 0, outKwh = 0, outRs = 0;
-    for (const h of prices.hours) {
-      const b = battKwh[h.hour_ist];
-      if (b > 0) { outKwh += b; outRs += b * h.rs_per_kwh; }
-      if (b < 0) { inKwh -= b; inRs -= b * h.rs_per_kwh; }
+    for (const p of pricePoints) {
+      const e = p.battKw * 0.25;
+      if (e > 0) { outKwh += e; outRs += e * p.rs; }
+      if (e < 0) { inKwh -= e; inRs -= e * p.rs; }
     }
     return { inAvg: inKwh ? inRs / inKwh : null, outAvg: outKwh ? outRs / outKwh : null };
-  }, [prices, battKwh]);
+  }, [pricePoints]);
+
+  const nightKwh = Object.values(controls?.night_charge_kwh ?? {}).reduce<number>((s, v) => s + (v ?? 0), 0);
 
   const summary = useMemo(() => {
     return PHASES.filter((ph) => rowsByPhase[ph]?.length).map((ph) => {
@@ -386,10 +414,8 @@ export default function PlanReview() {
   const approval = plan?.[0] ? { at: plan[0].approved_at, by: plan[0].approved_by } : null;
 
   const pump = runEvents.find((e) => e.kind === "dr_auto_shift")?.payload as
-    | { pump_kwh: number; pump_homes: string[]; pump_slot_ist: number } | undefined;
-  const ac = runEvents.find((e) => e.kind === "dr_auto_ac");
-  const acEnd = runEvents.find((e) => e.kind === "dr_event_end")?.ts;
-  const acPayload = ac?.payload as { ac_kw: number; ac_homes: string[]; ac_payment_rs: number } | undefined;
+    | { pump_kwh: number; pump_homes: string[]; pump_slot_ist: number; slot_hours?: number;
+        homes_by_appliance?: Record<string, number> } | undefined;
 
   const offerCounts = (ev: DrEvent) => {
     const sent = ev.offers.filter((o) => !o.is_holdout);
@@ -415,6 +441,7 @@ export default function PlanReview() {
       if (!r.ok) throw new Error(`the server returned ${r.status}`);
       const p = await fetch(`${CLOUD_API_URL}/api/plan/${run}`).then((x) => x.json());
       setPlan(p.phases);
+      setControls(p.controls ?? null);
       setStatus(p.status);
       setDecisions(p.decisions ?? []);
       setNotice(
@@ -571,7 +598,7 @@ export default function PlanReview() {
               {overBeforeH > 0
                 ? `On the most likely forecast the three phases spend ${fmtH(sumBefore)} above their rating in total. With the batteries that falls to ${fmtH(sumAfter)}, before counting demand response.`
                 : "On the most likely forecast no phase goes above its rating. The batteries still move solar into the evening."}{" "}
-              Batteries deliver {totalOut.toFixed(0)} kWh in total. {PLANNER_TEXT[plan[0].planner] ?? plan[0].planner}.
+              Batteries deliver {totalOut.toFixed(0)} kWh in total. {controlsText(controls, nightKwh) ?? `${PLANNER_TEXT[plan[0].planner] ?? plan[0].planner}.`}
             </p>
             <div className="mt-4 overflow-x-auto">
               <table className="w-full min-w-[640px] text-sm">
@@ -612,44 +639,43 @@ export default function PlanReview() {
           </section>
 
           {/* day-ahead prices */}
-          {prices && (
+          {pricePoints.length > 0 && controls && (
             <section aria-labelledby="prices" className="mt-10">
-              <h2 id="prices" className="text-lg font-semibold">Day-ahead prices</h2>
+              <h2 id="prices" className="flex flex-wrap items-center gap-3 text-lg font-semibold">
+                Day-ahead prices
+                {controls.peak_day && (
+                  <span className="rounded border border-[var(--leo-warn)] px-2 py-0.5 text-xs font-medium text-[var(--leo-warn)]">Peak day: prices not used</span>
+                )}
+              </h2>
               <p className="mt-1 max-w-[70ch] text-sm text-[var(--leo-text-dim)]">
-                IEX day-ahead market price for each hour of {istDate(`${prices.date}T12:00:00+05:30`, { day: "numeric", month: "long" })}, which the plan is drawn up against.
-                {priceSummary?.inAvg != null && priceSummary.outAvg != null
-                  ? ` The batteries charge at an average of ₹${priceSummary.inAvg.toFixed(2)}/kWh and discharge when power costs ₹${priceSummary.outAvg.toFixed(2)}/kWh.`
+                {controls.prices_used
+                  ? "IEX day-ahead market price for each quarter-hour of the plan, which the batteries follow: they charge in the cheapest hours and discharge in the dearest."
+                  : "IEX day-ahead market price for each quarter-hour of the plan, for reference. On a forecast peak day the batteries shave the evening peak whatever the price."}
+                {priceSummary.inAvg != null && priceSummary.outAvg != null
+                  ? ` They charge at an average of ₹${priceSummary.inAvg.toFixed(2)}/kWh and discharge when power costs ₹${priceSummary.outAvg.toFixed(2)}/kWh.`
                   : ""}
               </p>
               <div className="mt-3">
-                <PriceChart prices={prices} battKwh={battKwh} />
+                <PriceChart points={pricePoints} used={controls.prices_used} />
               </div>
               <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-[var(--leo-text-dim)]">
-                <li className="flex items-center gap-2"><span aria-hidden className="inline-block h-3 w-3 border border-[var(--leo-battery)] bg-[rgb(63_198_198/0.18)]" />Hours the batteries charge</li>
-                <li className="flex items-center gap-2"><span aria-hidden className="inline-block h-3 w-3 bg-[var(--leo-battery)]" />Hours the batteries discharge</li>
-                <li className="flex items-center gap-2"><span aria-hidden className="inline-block h-3 w-3 border border-[var(--leo-border)] bg-[var(--leo-panel-raised)]" />Batteries idle</li>
+                <li className="flex items-center gap-2"><span aria-hidden className="inline-block h-3 w-3 bg-[rgb(63_198_198/0.18)]" />Batteries charge</li>
+                <li className="flex items-center gap-2"><span aria-hidden className="inline-block h-3 w-3 bg-[var(--leo-battery)]" />Batteries discharge</li>
+                <li className="flex items-center gap-2"><svg width="22" height="8" aria-hidden><line x1="0" x2="22" y1="4" y2="4" stroke="currentColor" strokeWidth="1.5" strokeDasharray={controls.prices_used ? undefined : "5 4"} /></svg>IEX price{controls.prices_used ? "" : " (not used)"}</li>
               </ul>
             </section>
           )}
 
           {/* demand response */}
-          {(pump || acPayload || dr.length > 0) && (
+          {(pump || dr.length > 0) && (
             <section aria-labelledby="dr" className="mt-10">
               <h2 id="dr" className="text-lg font-semibold">Demand response in this plan</h2>
               <ul className="mt-3 divide-y divide-[var(--leo-border)] border-y border-[var(--leo-border)] text-sm">
                 {pump && (
                   <li className="grid gap-1 py-3 md:grid-cols-[220px_1fr]">
-                    <span className="font-medium">Pumps moved to midday</span>
+                    <span className="font-medium">Pumps, washers and EVs moved to midday</span>
                     <span className="text-[var(--leo-text-dim)]">
-                      {pump.pump_homes.length} irrigation pumps on smart relays run for an hour from {String(Math.floor(pump.pump_slot_ist)).padStart(2, "0")}:{String(Math.round((pump.pump_slot_ist % 1) * 60)).padStart(2, "0")} IST, on solar, instead of 18:00–19:00. {pump.pump_kwh.toFixed(1)} kWh moved off the evening peak.
-                    </span>
-                  </li>
-                )}
-                {acPayload && ac && (
-                  <li className="grid gap-1 py-3 md:grid-cols-[220px_1fr]">
-                    <span className="font-medium">Air conditioners eased</span>
-                    <span className="text-[var(--leo-text-dim)]">
-                      {acPayload.ac_homes.length} enrolled ACs are pre-cooled, then cycled down from {fmtTime(ac.ts)}{acEnd ? `–${fmtTime(acEnd)}` : ""} IST, about {kw(acPayload.ac_kw)} less load. Each home is paid ₹{acPayload.ac_payment_rs} for the event.
+                      {pump.pump_homes.length} homes&apos; smart plugs ({applianceText(pump.homes_by_appliance)}) run them for {pump.slot_hours ?? 2} hours from {fmtSlot(pump.pump_slot_ist)} IST, on neighbourhood solar, instead of the evening (17:00–23:00). {pump.pump_kwh.toFixed(1)} kWh moved off the evening. Free plug, no payment.
                     </span>
                   </li>
                 )}
@@ -705,7 +731,8 @@ export default function PlanReview() {
                     </span>
                   </h3>
                   <div className="mt-2">
-                    <PhaseChart rows={rowsByPhase[ph]} rating={rating} events={predicted.filter((e) => e.phase === ph)} />
+                    <PhaseChart rows={rowsByPhase[ph]} rating={rating} events={predicted.filter((e) => e.phase === ph)}
+                      guard={plan.find((p) => p.phase === ph)?.limit_kw != null} />
                   </div>
                 </div>
               );
@@ -727,8 +754,7 @@ export default function PlanReview() {
                 Phase {s.phase}: forecast peak {describe(s.before)} brought to {describe(s.after)}, {s.out.toFixed(0)} kWh from the battery.
               </li>
             ))}
-            {pump && <li>{pump.pump_homes.length} pumps moved to midday.</li>}
-            {acPayload && <li>{acPayload.ac_homes.length} ACs eased in the evening, ₹{acPayload.ac_payment_rs} each.</li>}
+            {pump && <li>{pump.pump_homes.length} homes&apos; pumps, washers and EVs moved to midday by their smart plugs.</li>}
             {dr.map((ev) => <li key={ev.event_id}>{offerCounts(ev).sent} SMS offers sent now for phase {ev.phase}.</li>)}
           </ul>
           <p className="mt-3 text-sm">You can withdraw approval until the plan starts at 05:30 IST.</p>
