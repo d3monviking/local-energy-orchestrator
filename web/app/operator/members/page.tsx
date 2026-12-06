@@ -11,6 +11,11 @@ type Household = {
 
 const PAGE = 50;
 
+/** Critical premise classes (household.critical_class) in words. */
+const CRITICAL_LABEL: Record<string, string> = {
+  health: "Health (clinic)", water: "Water supply", education: "Education", livelihood: "Livelihood (shop)",
+};
+
 export default function MembersView() {
   const [households, setHouseholds] = useState<Household[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +94,7 @@ export default function MembersView() {
                     <th className="py-2 pr-4 font-normal">Household</th>
                     <th className="py-2 pr-4 font-normal">Phase</th>
                     <th className="py-2 pr-4 text-right font-normal">Sanctioned load</th>
-                    <th className="py-2 pr-4 font-normal">Rooftop solar</th>
+                    <th className="py-2 pl-6 pr-4 font-normal">Rooftop solar</th>
                     <th className="py-2 pr-4 font-normal">Type</th>
                     <th className="py-2 font-normal">Critical premise</th>
                   </tr>
@@ -100,9 +105,9 @@ export default function MembersView() {
                       <td className="py-2 pr-4">{h.id}</td>
                       <td className="py-2 pr-4"><PhaseChip phase={h.phase} label={false} /></td>
                       <td className="py-2 pr-4 text-right">{h.sanctioned_load_kw.toFixed(1)} kW</td>
-                      <td className="py-2 pr-4">{h.has_pv ? "Yes" : "—"}</td>
+                      <td className="py-2 pl-6 pr-4">{h.has_pv ? "Yes" : "—"}</td>
                       <td className="py-2 pr-4">{h.is_business ? "Business" : "Home"}</td>
-                      <td className="py-2">{h.is_critical ? h.critical_class.replace(/_/g, " ") : "—"}</td>
+                      <td className="py-2">{h.is_critical ? CRITICAL_LABEL[h.critical_class] ?? h.critical_class.replace(/_/g, " ") : "—"}</td>
                     </tr>
                   ))}
                 </tbody>

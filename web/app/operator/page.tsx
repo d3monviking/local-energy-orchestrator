@@ -251,13 +251,13 @@ export default function OperatorHome() {
   const TONE_TEXT: Record<Banner["tone"], string> = { bad: "text-[var(--leo-bad)]", warn: "text-[var(--leo-warn)]", info: "text-[var(--leo-text)]", ok: "text-[var(--leo-ok)]" };
 
   return (
-    <main id="main-content" className="px-4 py-3 flex flex-col gap-3 h-[calc(100dvh-50px)] min-h-[680px]">
+    <main id="main-content" className="px-4 py-3 flex flex-col gap-3 lg:h-[calc(100dvh-50px)] lg:min-h-[680px]">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h1 className="sr-only">Operator console: map and replay</h1>
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-[var(--leo-text-dim)]">Recording</span>
+        <label className="flex w-full min-w-0 items-center gap-2 text-sm sm:w-auto">
+          <span className="shrink-0 text-[var(--leo-text-dim)]">Recording</span>
           <select value={scenarioId} onChange={(e) => { setScenarioId(e.target.value); setShowMore(false); }}
-            className="rounded-md border border-[var(--leo-border)] bg-[var(--leo-panel-raised)] px-2.5 py-1.5 text-sm">
+            className="min-w-0 flex-1 rounded-md border border-[var(--leo-border)] bg-[var(--leo-panel-raised)] px-2.5 py-1.5 text-sm sm:flex-none">
             {SCENARIOS.filter((sc) => catalog.length === 0 || catalog.some((c) => c.run_id === sc.withLeo)).map((sc) => (
               <option key={sc.id} value={sc.id}>{sc.label}</option>
             ))}
@@ -278,12 +278,12 @@ export default function OperatorHome() {
         </span>
         {planStatus && (
           <Link href={`/operator/plan${["surplus", "price_day", "night_charge"].includes(scenario.withLeo) ? `?run=${scenario.withLeo}` : ""}`}
-            className={`rounded-md border px-3 py-1.5 text-sm hover:bg-[var(--leo-panel-raised)] ${planStatus === "pending" ? "border-[var(--leo-warn)] text-[var(--leo-warn)]" : planStatus === "rejected" ? "border-[var(--leo-bad-fill)] text-[var(--leo-bad)]" : "border-[var(--leo-border)]"}`}>
+            className={`text-sm ${planStatus === "pending" ? "rounded-md border border-[var(--leo-warn)] px-3 py-1.5 text-[var(--leo-warn)] hover:bg-[var(--leo-panel-raised)]" : planStatus === "rejected" ? "rounded-md border border-[var(--leo-bad-fill)] px-3 py-1.5 text-[var(--leo-bad)] hover:bg-[var(--leo-panel-raised)]" : "text-[var(--leo-text-dim)] underline-offset-4 hover:text-[var(--leo-text)] hover:underline"}`}>
             Day plan: <span className="font-medium">{planStatus === "approved" ? "approved" : planStatus === "rejected" ? "rejected" : "needs your decision"}</span> ›
           </Link>
         )}
         <button type="button" onClick={() => setShowGlossary(true)}
-          className="ml-auto rounded-md border border-[var(--leo-border)] px-3 py-1.5 text-sm hover:bg-[var(--leo-panel-raised)]">
+          className="ml-auto text-sm text-[var(--leo-text-dim)] underline underline-offset-4 hover:text-[var(--leo-text)]">
           What am I looking at?
         </button>
       </div>
@@ -320,8 +320,9 @@ export default function OperatorHome() {
           <ForecastPanel forecast={forecast} events={events} actions={actions} startTs={run.sim_start} endTs={run.sim_end}
             currentTs={currentTs} leoEnabled={run.leo_enabled} onSeek={doSeek} />
 
-          <div className="flex flex-col gap-2 min-h-[360px]">
-            <div className="flex items-center gap-2 text-[13px]">
+          {/* On a phone the map comes first; the two side panels follow at a capped height. */}
+          <div className="order-first flex flex-col gap-2 lg:order-none lg:min-h-[360px]">
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
               <span className="text-[var(--leo-text-dim)]">Map shows</span>
               <div role="group" aria-label="Map shows" className="flex rounded-md border border-[var(--leo-border)] p-0.5">
                 {[false, true].map((f) => (
@@ -332,7 +333,7 @@ export default function OperatorHome() {
                 ))}
               </div>
             </div>
-            <div className="relative flex-1 min-h-0">
+            <div className="relative h-[340px] lg:h-auto lg:min-h-0 lg:flex-1">
               {(currentMode === "backup" || currentMode === "restoration") && (
                 <div className="pointer-events-none absolute left-2 top-2 z-10">
                   <BackupPanel runId={run.run_id} currentTs={currentTs} actions={actions}
@@ -342,7 +343,7 @@ export default function OperatorHome() {
               <FeederMap dtId={DT_ID} runId={run.run_id} ts={currentTs ?? undefined} backupBusIds={backupBusIds}
                 liveDispatchByPhase={liveDispatch} onViolatingCount={setViolatingCount} forecast={mapForecast} />
             </div>
-            <div className="grid grid-cols-2 gap-2 text-[13px] xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--leo-border)] bg-[var(--leo-border)] text-[13px] xl:grid-cols-4">
               {PHASES.map((p) => {
                 const v = liveVoltage[p];
                 const d = liveDispatch[p];
@@ -350,7 +351,7 @@ export default function OperatorHome() {
                 const act = !d ? "Battery: no data yet" : d.mode === "backup" ? "Battery feeding backup" : d.actual_kw > 0.05 ? `Discharging ${d.actual_kw.toFixed(1)} kW`
                   : d.actual_kw < -0.05 ? `Charging ${(-d.actual_kw).toFixed(1)} kW` : "Battery idle";
                 return (
-                  <div key={p} className="rounded-md border border-[var(--leo-border)] bg-[var(--leo-panel)] px-2.5 py-1.5">
+                  <div key={p} className="bg-[var(--leo-panel)] px-3 py-2">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                       <PhaseChip phase={p} />
                       <span className={`whitespace-nowrap ${bad ? "font-semibold text-[var(--leo-bad)]" : ""}`}>
@@ -364,7 +365,7 @@ export default function OperatorHome() {
                   </div>
                 );
               })}
-              <div className="rounded-md border border-[var(--leo-border)] bg-[var(--leo-panel)] px-2.5 py-1.5">
+              <div className="bg-[var(--leo-panel)] px-3 py-2">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                   <span className="font-semibold">Transformer</span>
                   <span className={liveTrafo != null && liveTrafo > 100 ? "font-semibold text-[var(--leo-bad)]" : ""}>
@@ -382,7 +383,7 @@ export default function OperatorHome() {
         </div>
       )}
 
-      <div className="mx-4 mt-3"><ReplayBar follow={follow} setFollow={setFollow} replay={replay} /></div>
+      <div className="[&>div]:m-0 [&>div]:border-0 [&>div]:bg-transparent [&>div]:px-0"><ReplayBar follow={follow} setFollow={setFollow} replay={replay} /></div>
 
       {run && (
         <Timeline key={run.run_id} runId={run.run_id} startTs={run.sim_start} endTs={run.sim_end}

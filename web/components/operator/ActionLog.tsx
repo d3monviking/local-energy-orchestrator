@@ -45,22 +45,22 @@ export default function ActionLog({ items, currentTs, startTs, playing, onSeek }
   }, [lastPastIdx, playing]);
 
   return (
-    <section aria-labelledby="action-log-title" className="flex h-full min-h-0 flex-col gap-2">
+    <section aria-labelledby="action-log-title" className="flex max-h-[28rem] min-h-0 flex-col gap-2 lg:h-full lg:max-h-none">
       <div>
         <h2 id="action-log-title" className="text-[15px] font-semibold">What LEO did, and why</h2>
         <p className="text-[13px] text-[var(--leo-text-dim)]">Select an entry to move the replay to that moment.</p>
       </div>
-      <div role="group" aria-label="Show" className="flex flex-wrap gap-1">
+      <div role="group" aria-label="Show" className="-mx-1 flex shrink-0 gap-1 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none]">
         {FILTERS.map((f) => (
           <button key={f.key} type="button" aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}
-            className={`rounded-full border px-2.5 py-0.5 text-xs ${filter === f.key
+            className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs ${filter === f.key
               ? "border-[var(--leo-text-dim)] bg-[var(--leo-panel-raised)] text-[var(--leo-text)]"
               : "border-[var(--leo-border)] text-[var(--leo-text-dim)] hover:text-[var(--leo-text)]"}`}>
             {f.label}
           </button>
         ))}
       </div>
-      <ol ref={listRef} className="flex min-h-0 flex-col gap-1.5 overflow-y-auto pr-1">
+      <ol ref={listRef} className="flex min-h-0 flex-col overflow-y-auto border-t border-[var(--leo-border)] pr-1">
         {shown.map((a, i) => {
           const t = ms(a.ts);
           const end = a.end ? ms(a.end) : t;
@@ -68,12 +68,11 @@ export default function ActionLog({ items, currentTs, startTs, playing, onSeek }
           const beforeDay = t < ms(startTs);
           const alert = a.severity === "bad" || a.severity === "warn";
           return (
-            <li key={i} className={`rounded-md border ${state === "now"
-              ? "border-[var(--leo-accent)] bg-[rgb(59_169_255/0.08)]"
-              : state === "upcoming" ? "border-dashed border-[var(--leo-border)]" : "border-[var(--leo-border)] bg-[var(--leo-panel)]"}`}>
+            <li key={i} className={`border-b border-[var(--leo-border)] ${state === "now"
+              ? "bg-[rgb(59_169_255/0.08)]" : state === "upcoming" ? "opacity-60" : ""}`}>
               <button type="button" onClick={() => onSeek(beforeDay ? startTs : a.ts)}
                 aria-label={`${a.title}, ${fmtTime(a.ts, beforeDay)} IST. Move the replay here.`}
-                className="w-full rounded-md px-2.5 pb-1 pt-2 text-left hover:bg-[var(--leo-panel-raised)]">
+                className="w-full px-2 pb-2 pt-2 text-left hover:bg-[var(--leo-panel-raised)]">
                 <span className="flex items-center gap-2 text-xs text-[var(--leo-text-dim)]">
                   <span>
                     {fmtTime(a.ts, beforeDay)}{a.end && a.end !== a.ts ? `–${fmtTime(a.end)}` : ""}
