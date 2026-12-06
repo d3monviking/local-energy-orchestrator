@@ -17,6 +17,7 @@ in front of households.
 Fields by kind (all times ISO 8601 / datetime, timezone-aware):
 
     load_shedding_notice  start, end
+    load_shedding_cancelled  start, end
     grid_loss             expected_end (optional), planned (bool, default False)
     backup_start          limit_a, limit_kw          (per premise; 0 = nothing available for it now)
     restore               —                          (this premise is back on the grid)
@@ -105,6 +106,14 @@ def _load_shedding_notice(f, at, lang):
     return f"LEO: {day} {_span(f, lang)} ನಿಗದಿತ ವಿದ್ಯುತ್ ಕಡಿತ. ದಯವಿಟ್ಟು ಈಗಲೇ ಫೋನ್ ಮತ್ತು ಮನೆಯ ಇನ್ವರ್ಟರ್ ಚಾರ್ಜ್ ಮಾಡಿ."
 
 
+def _load_shedding_cancelled(f, at, lang):
+    _need(f, "load_shedding_cancelled", "start", "end")
+    day = fmt_day(f["start"], at, lang)
+    if lang == "en":
+        return f"LEO: The power cut {day} {_span(f, lang)} has been cancelled by the DISCOM."
+    return f"LEO: {day} {_span(f, lang)} ನಿಗದಿಯಾಗಿದ್ದ ವಿದ್ಯುತ್ ಕಡಿತವನ್ನು ಡಿಸ್ಕಾಮ್ ರದ್ದುಗೊಳಿಸಿದೆ."
+
+
 def _grid_loss(f, at, lang):
     end = f.get("expected_end")
     if f.get("planned"):
@@ -183,6 +192,7 @@ def _dr_offer(f, at, lang):
 
 TEMPLATES = {
     "load_shedding_notice": _load_shedding_notice,
+    "load_shedding_cancelled": _load_shedding_cancelled,
     "grid_loss": _grid_loss,
     "backup_start": _backup_start,
     "restore": _restore,

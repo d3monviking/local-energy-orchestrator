@@ -19,6 +19,7 @@ DR_START, DR_END = "2026-04-27T12:15:00+00:00", "2026-04-27T14:15:00+00:00"   # 
 
 SAMPLE = {
     "load_shedding_notice": {"start": CUT_START, "end": CUT_END},
+    "load_shedding_cancelled": {"start": CUT_START, "end": CUT_END},
     "grid_loss": {"expected_end": CUT_END, "planned": True},
     "backup_start": {"limit_a": 16, "limit_kw": 4.0},
     "restore": {}, "grid_return": {}, "overload_trip": {},

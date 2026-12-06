@@ -1,6 +1,6 @@
 // Home: is the power on, what's happening tonight, what to do.
 import { router, useFocusEffect } from 'expo-router';
-import { Bell, CalendarClock, ChevronRight, CircleHelp, ClipboardList, History, Lightbulb, ShieldCheck, Zap, type LucideIcon } from '@/icons';
+import { Bell, CalendarClock, CalendarX, ChevronRight, CircleHelp, ClipboardList, History, Lightbulb, ShieldCheck, Zap, type LucideIcon } from '@/icons';
 import { useCallback, useRef } from 'react';
 import { Pressable, View } from 'react-native';
 
@@ -82,12 +82,21 @@ export default function HomeScreen() {
 
           {h.scheduled_cut && h.grid === 'on' ? (
             <Section>
-              <Notice icon={CalendarClock} tone="warning">
-                <T size={14} weight={700} color={colors.warningText}>
-                  {t('scheduledCutTitle')} · {formatIst(h.scheduled_cut.start, lang, false)} – {formatIst(h.scheduled_cut.end, lang, false)}
-                </T>
-                <T size={13}>{t('scheduledCutBody')}</T>
-              </Notice>
+              {h.scheduled_cut.cancelled_at ? (
+                <Notice icon={CalendarX} tone="neutral">
+                  <T size={14} weight={700}>
+                    {t('cutCancelledTitle')} · {formatIst(h.scheduled_cut.start, lang, false)} – {formatIst(h.scheduled_cut.end, lang, false)}
+                  </T>
+                  <T size={13}>{t('cutCancelledBody')}</T>
+                </Notice>
+              ) : (
+                <Notice icon={CalendarClock} tone="warning">
+                  <T size={14} weight={700} color={colors.warningText}>
+                    {t('scheduledCutTitle')} · {formatIst(h.scheduled_cut.start, lang, false)} – {formatIst(h.scheduled_cut.end, lang, false)}
+                  </T>
+                  <T size={13}>{t('scheduledCutBody')}</T>
+                </Notice>
+              )}
             </Section>
           ) : null}
 
