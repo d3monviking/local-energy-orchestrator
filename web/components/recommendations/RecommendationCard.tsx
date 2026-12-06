@@ -99,6 +99,22 @@ export function windowText([a, b]: [string, string]) {
 function facts(rec: Recommendation): string[] {
   const e = rec.evidence as Record<string, number | undefined>;
   const out: string[] = [];
+  if (rec.issue === "recurring_phase_imbalance") {
+    const ev = rec.evidence as { move_kw?: number; phase?: string; to_phase?: string; days_heaviest?: number; days_usable?: number; evening_mean_kw?: Record<string, number> };
+    if (ev.move_kw != null && ev.phase && ev.to_phase) out.push(`Move about ${ev.move_kw.toFixed(1)} kW of evening load from phase ${ev.phase} to phase ${ev.to_phase}`);
+    if (ev.days_heaviest != null && ev.days_usable != null) out.push(`Heaviest phase on ${ev.days_heaviest} of ${ev.days_usable} days`);
+    const m = ev.evening_mean_kw;
+    if (m && ev.phase && ev.to_phase && m[ev.phase] != null && m[ev.to_phase] != null)
+      out.push(`Evening mean ${m[ev.phase].toFixed(1)} kW on ${ev.phase}, ${m[ev.to_phase].toFixed(1)} kW on ${ev.to_phase}`);
+    return out;
+  }
+  if (rec.issue === "dt_energy_loss") {
+    // The loss percentage is still being checked, so the card names the phase to inspect, not the number.
+    const ev = rec.evidence as { worst_phase?: string; source?: string };
+    if (ev.worst_phase) out.push(`Inspect phase ${ev.worst_phase} first`);
+    if (ev.source) out.push(`Busbar meter checked against billing`);
+    return out;
+  }
   if (e.worst_voltage_v != null) {
     const nominal = e.nominal_v_ln != null ? ` against ${e.nominal_v_ln} V nominal` : "";
     out.push(`Worst ${e.worst_voltage_v} V${nominal}`);

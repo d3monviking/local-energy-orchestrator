@@ -63,10 +63,7 @@ export default function SettlementPanel() {
   }, [run]);
   useEffect(() => { load(); }, [load]);
 
-  // Only payment types still in use. Old battery-rebate entries (withdrawn) are
-  // left out of every total, and the page says how many.
-  const rows = useMemo(() => (ledger ? ledger.rows.filter((r) => STREAMS.some((s) => s.key === r.entry_type)) : []), [ledger]);
-  const dropped = ledger ? ledger.rows.length - rows.length : 0;
+  const rows = useMemo(() => ledger?.rows ?? [], [ledger]);
 
   const streams = useMemo(() => {
     if (!ledger) return [];
@@ -168,11 +165,6 @@ export default function SettlementPanel() {
               <p className="mt-3 max-w-[72ch] text-sm text-[var(--leo-text-dim)]">
                 {unfunded.map((s, i) => (i ? s.label.toLowerCase() : s.label)).join(" and ")} claims are recorded but paid at 0% today. Demand response is paid first from the
                 day&apos;s payout budget, and nothing was left for these. The claims stay on record for each household.
-              </p>
-            )}
-            {dropped > 0 && (
-              <p className="mt-3 max-w-[72ch] text-sm text-[var(--leo-text-dim)]">
-                {dropped} battery-rebate {dropped === 1 ? "entry" : "entries"} from this recording {dropped === 1 ? "is" : "are"} left out: that payment has been withdrawn.
               </p>
             )}
           </section>

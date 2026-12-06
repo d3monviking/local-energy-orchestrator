@@ -1,13 +1,12 @@
 // Wallet: what LEO has paid this household, once settled.
 import { router } from 'expo-router';
-import { Info, Scale, ShieldCheck, type LucideIcon } from '@/icons';
+import { Info, ShieldCheck, type LucideIcon } from '@/icons';
 import { View } from 'react-native';
 
 import { useApi } from '@/api/client';
 import type { Earnings } from '@/api/types';
 import { Card, IconBox, ListGroup, Notice, PageHeader, ReplayBar, rupees, Screen, Section, Status, T, type Tone } from '@/components/ui';
 import { entryIcon } from '@/earnings';
-import { fill } from '@/i18n';
 import { formatDay } from '@/replay';
 import { useApp } from '@/state';
 import { colors, radius, space, tint } from '@/theme';
@@ -41,15 +40,6 @@ export default function WalletScreen() {
           <Section>
             <Notice icon={Info}><T size={13} color={colors.onSecondary}>{t('walletInfo')}</T></Notice>
           </Section>
-
-          {e.pool && e.pool.scaling_factor < 1 ? (
-            <Section>
-              <Notice icon={Scale} tone="warning">
-                <T size={13}>{fill(t('poolScaled'), { date: formatDay(e.pool.date, lang), pct: Math.round(e.pool.scaling_factor * 100),
-                                                       kwh: e.pool.matched_kwh.toFixed(2) })}</T>
-              </Notice>
-            </Section>
-          ) : null}
 
           {e.backup_fees_paise !== undefined ? (
             <Section>
