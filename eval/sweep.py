@@ -229,6 +229,11 @@ CONFIGS = {
     "leo_60_15_smart_px": {"battery": (60.0, 15.0), "dr": True, "smart": True, "price_k": PRICE_K,
                            "label": "LEO, 3 x 60 kWh + automated DR, price-aware"},
 }
+# Smart-plug uptake sensitivity (2026-12-06): the final design with solar_shift_share overriding the scenario's 0.3.
+for _x in (0.0, 0.05, 0.15, 0.5):
+    CONFIGS[f"leo_60_15_pxgd_sun_nc_ss{round(_x * 100):02d}"] = {
+        **CONFIGS["leo_60_15_pxgd_sun_nc"], "solar_shift_share": _x,
+        "label": f"LEO final design, {_x:.0%} of pump/washer/EV owners on smart plugs"}
 
 # How the battery relates to the day-ahead plan in this evaluation (gateway/controller.py POLICIES). It follows the gateway's
 # default, so the published numbers come from what the gateway does; SWEEP_POLICY=resolve reproduces the pre-December results
@@ -315,13 +320,15 @@ GEYSER_OVERRIDE_PROB = 0.10      # ASSUMPTION: water not hot enough, reheated in
 GEYSER_HEADROOM = 0.9            # share of the phase rating the slot may reach with moved geysers (p90 forecast)
 
 
-def solar_shift_enrolled(own: pd.DataFrame, sd: dict, seed: int) -> np.ndarray:
-    """Homes with a pump, washer or EV that took a smart plug / timer for the daily solar-hours shift. Own rng."""
+def solar_shift_enrolled(own: pd.DataFrame, sd: dict, seed: int, share: float | None = None) -> np.ndarray:
+    """Homes with a pump, washer or EV that took a smart plug / timer for the daily solar-hours shift. Own rng.
+    share overrides smart_dr.solar_shift_share (config key solar_shift_share); same draws, so enrolment is nested."""
     has = np.zeros(len(own), bool)
     for k in ("has_pump", "has_washer", "has_ev"):
         if k in own.columns:
             has |= own[k].fillna(False).to_numpy(bool)
-    return has & (np.random.default_rng(seed + 4).random(len(own)) < sd.get("solar_shift_share", 0.0))
+    share = sd.get("solar_shift_share", 0.0) if share is None else share
+    return has & (np.random.default_rng(seed + 4).random(len(own)) < share)
 
 
 def geyser_shift_enrolled(own: pd.DataFrame, sd: dict, seed: int) -> np.ndarray:
@@ -345,7 +352,7 @@ def smart_enrolment(scenario: dict | None = None) -> tuple[int, int]:
     return int(pump.sum()), int(ac.sum())
 
 
-def solar_shift_count(scenario: dict | None = None, geyser: bool = False) -> int:
+def solar_shift_count(scenario: dict | None = None, geyser: bool = False, share: float | None = None) -> int:
     """Smart plugs for the daily solar-hours shift (same draws as build_world); with geyser, plus one per enrolled geyser."""
     from world.households import assign_ownership_and_truth
     scenario = scenario or load_scenario()
@@ -353,7 +360,7 @@ def solar_shift_count(scenario: dict | None = None, geyser: bool = False) -> int
     _, _, own = assign_ownership_and_truth(feeder.household, scenario["households"]["shares"],
                                            np.random.default_rng(scenario["sim"]["seed"]))
     own, sd, seed = own.reset_index(drop=True), scenario.get("smart_dr", {}), scenario["sim"]["seed"]
-    return int(solar_shift_enrolled(own, sd, seed).sum()) + (int(geyser_shift_enrolled(own, sd, seed).sum()) if geyser else 0)
+    return int(solar_shift_enrolled(own, sd, seed, share).sum()) + (int(geyser_shift_enrolled(own, sd, seed).sum()) if geyser else 0)
 
 
 def pretrain_bandit(hh: pd.DataFrame, rng: np.random.Generator) -> tuple[LinUCB, dict]:
@@ -491,6 +498,8 @@ def build_world(months: list[int] | None, scenario_path: str | None = None, skip
     hh["smart_pump"] = has_pump & (erng.random(len(hh)) < sd.get("pump_relay_share", 0.0))
     hh["smart_ac"] = has_ac & (erng.random(len(hh)) < sd.get("ac_controller_share", 0.0))
     hh["solar_shift"] = solar_shift_enrolled(truth.reindex(hh["id"]), sd, scenario["sim"]["seed"])
+    for x in sorted({c["solar_shift_share"] for c in CONFIGS.values() if "solar_shift_share" in c}):
+        hh[f"solar_shift_{x}"] = solar_shift_enrolled(truth.reindex(hh["id"]), sd, scenario["sim"]["seed"], x)
     hh["geyser_shift"] = geyser_shift_enrolled(truth.reindex(hh["id"]), sd, scenario["sim"]["seed"])
     pump_sched = None
     if "pump_pm_start" in truth.columns:   # per-home evening run: (kW, start IST, hours)
@@ -724,7 +733,8 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                     if lo <= h0[i] and h0[i] < h0[i + SUN_SLOT_INTERVALS - 1] and h0[i + SUN_SLOT_INTERVALS - 1] + 0.25 <= hi]
             s0 = min(cand, key=lambda i: fc_tot[i:i + SUN_SLOT_INTERVALS].sum())
             m_dr["solar_slot_ist"] = float(h0[s0])
-            for i in np.where(hh["solar_shift"].to_numpy())[0]:
+            ss_col = f"solar_shift_{cfg['solar_shift_share']}" if "solar_shift_share" in cfg else "solar_shift"
+            for i in np.where(hh[ss_col].to_numpy())[0]:
                 e_kwh = float(f_sh[eve_m, i].sum()) * DT_H
                 if e_kwh <= 0 or rng.random() < sd.get("pump_override_prob", 0.0):
                     continue

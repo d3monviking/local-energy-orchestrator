@@ -55,7 +55,7 @@ battery:
 tariffs:
   # The operator's own (commercial) connection, which charges and
   # discharges the blocks.
-  retail_rs_per_kwh: 8.0              # verify: BESCOM LT commercial energy charge
+  retail_rs_per_kwh: 5.8              # owner research 2026-12-06: KERC order 27.03.2025, BESCOM LT-1 domestic flat 580 paise/unit FY26 and FY27 (575 FY28), no ToD for homes; fixed Rs 145/150 per kW-month separate
   tod_peak_surcharge_pct: 20          # web: Electricity (Rights of Consumers) Rules 2023 - peak >= 1.2x for C&I; KERC FY25-26 keeps 30% on HT
   tod_solar_rebate_pct: 20            # web: solar-hour tariff >= 20% below normal
   peak_hours_ist: [18, 23]            # research: IEX evening peak 18:00-23:00

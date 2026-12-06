@@ -589,3 +589,40 @@ Covered elsewhere:
 - Washing machines and EV/e-scooter charging: the solar shift's flexible load (J.3), plus the e-scooter area (round 5b).
 
 The remaining open items are inputs, not levers (I.3 calibration; the research checks in `docs/sources.md`).
+
+### J.9 Smart-plug uptake as a stated assumption (round 5m, 2026-12-06)
+
+- **Why the share is a parameter.**
+  - No Indian source gives uptake for a daily load-shift plug. The IGC/Tata Power trial signed up about 1% of the households it contacted, even with a free switch (`docs/sources.md`).
+  - So the final design is shown across a range of uptake. `solar_shift_share` is set per config (`_ssNN`). The draws are nested: every home enrolled at 5% is also enrolled at 15%.
+- **What the plugs control.** One ₹1,050 plug per enrolled home moves its 17:00–23:00 pump, washing-machine and EV/e-scooter load into the 2-hour midday slot.
+- **Tariff.** Retail is now BESCOM LT-1 domestic at ₹5.80/unit (owner research). The 30% rows reproduce J.5 exactly.
+
+| Region | Uptake | Plugs | kWh moved/yr | Failures | Op NPV | IRR | BESCOM keeps @12% |
+|---|---|---|---|---|---|---|---|
+| Rural | 0% | 0 | 0 | 1.16% | 7.58 L | 20.1% | 6.17 L |
+| | 5% | 1 | 106 | 1.16% | 7.64 L | 20.2% | 6.23 L |
+| | 15% | 3 | 198 | 1.16% | 7.64 L | 20.2% | 6.23 L |
+| | 30% | 6 | 452 | 1.17% | 7.74 L | 20.3% | 6.33 L |
+| | 50% | 10 | 964 | 1.21% | 7.96 L | 20.5% | 6.54 L |
+| Peri | 0% | 0 | 0 | 1.72% | 7.69 L | 20.3% | 6.28 L |
+| | 5% | 3 | 308 | 1.71% | 7.81 L | 20.4% | 6.40 L |
+| | 15% | 10 | 823 | 1.73% | 8.09 L | 20.7% | 6.68 L |
+| | 30% | 19 | 1,590 | 1.75% | 8.37 L | 21.0% | 6.95 L |
+| | 50% | 32 | 3,697 | 1.87% | 9.59 L | 22.3% | 8.16 L |
+| Urban | 0% | 0 | 0 | 1.37% | 6.86 L | 19.2% | 5.45 L |
+| | 5% | 4 | 375 | 1.37% | 6.99 L | 19.3% | 5.58 L |
+| | 15% | 11 | 897 | 1.38% | 7.24 L | 19.6% | 5.82 L |
+| | 30% | 21 | 2,835 | 1.39% | 8.08 L | 20.6% | 6.66 L |
+| | 50% | 36 | 6,216 | 1.57% | 9.68 L | 22.4% | 8.24 L |
+
+- **The case does not rest on the plugs.** At 0% uptake the design still gives 6.9–7.7 L operator NPV at 19–20% IRR. Each enrolled home adds roughly ₹4–5k of NPV in peri and urban.
+- **The plug value is not linear above 30%.**
+  - At 50%, NPV jumps (kWh moved more than doubles, as enrolment reaches the bigger EV and washer users).
+  - Failures also rise: peri 1.75 → 1.87%, urban 1.39 → 1.57%.
+  - The cause is the one seen with geysers (J.8). Everything moved lands in one 2-hour late-morning slot, which on hot April–May days is already near the rating.
+  - The geyser headroom guard (or spreading the load across several slots) would be needed before pushing uptake past ~30%. Not run.
+- **Which loads really shift (web check, `docs/sources.md`):**
+  - Pumps: yes. Best with a float controller and contactor, the plug only scheduling it.
+  - E-scooters: yes, if the scooter is home at midday.
+  - Washing machines: only machines with auto-restart, or a delay-start habit instead of a plug.

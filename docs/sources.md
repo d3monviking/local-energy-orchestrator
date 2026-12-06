@@ -384,3 +384,14 @@ Used (docs/results_r5.md section I): pre-tax equity IRR at 70:30, debt at 10.5-1
   - The KERC retail tariff order of 27.03.2025 (FY26–FY28) could not be fetched (403).
   - Aggregator sites contradict each other (flat ₹5.80–5.90, or slabs).
   - Reported: fixed charge ₹145/kW (FY26), +₹5 (FY27); 56 paise/unit true-up from 1.05.2026 to 30.04.2027.
+- **BESCOM domestic tariff (resolved, owner research 2026-12-06).**
+  - Source: KERC order of 27.03.2025.
+  - LT-1 domestic energy charge: flat 580 paise/unit in FY26 and FY27 (575 in FY28).
+  - Fixed charge: ₹145/kW-month (FY26), ₹150 (FY27).
+  - No time-of-day tariff for homes.
+  - `economics.yaml retail_rs_per_kwh` moved 8.0 → 5.8. It only feeds the retail revenue lost to DR, which is near zero in the final design.
+- **Can a smart plug control the shifted loads? (web check 2026-12-06)**
+  - Pumps: 16 A Wi-Fi plugs are sold for 1 HP pumps. Cheap relays are not rated for repeated motor starts, so a float controller driving a contactor is more robust.
+  - Washing machines: cutting and restoring power does not start a wash. It works only with auto-restart machines and a plug set to restore its last state; otherwise it is a delay-start habit.
+  - E-scooters: Ather owners schedule charging with smart plugs, and the charger stops itself when full. It works only if the scooter is home at midday.
+  - Sources: studiomatrx smart-plug guide; Bajaj auto-restart; TP-Link community; smarthousegears Smarteefi review; EQL pump plug; Ather forum and FAQ.

@@ -474,7 +474,8 @@ def run(sweep_id: str) -> dict:
         phys[name]["smart_pumps"], phys[name]["smart_acs"] = n_pumps, n_acs
         if configs.get(name, {}).get("solar_shift"):
             phys[name]["solar_shift_homes"] = solar_shift_count(load_scenario(Path(sp)) if sp else None,
-                                                                geyser=bool(configs[name].get("geyser_shift")))
+                                                                geyser=bool(configs[name].get("geyser_shift")),
+                                                                share=configs[name].get("solar_shift_share"))
     base = phys["baseline"]
     # Verified kW: the cut in the DT's evening peak on the most stressed
     # days of the year (top share of sampled days by baseline peak) - the
