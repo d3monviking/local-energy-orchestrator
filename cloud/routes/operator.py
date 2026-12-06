@@ -47,10 +47,13 @@ async def plan_for_run(run_id: str) -> dict:
     approved it."""
     async with db.pool().acquire() as conn:
         rows = await conn.fetch(
-            """SELECT phase, ts_end, setpoint_kw, mode, planner, reserve_kwh, approved_at, approved_by
+            """SELECT phase, ts_end, setpoint_kw, mode, planner, reserve_kwh, approved_at, approved_by,
+                      price_shift_kw, limit_kw, charge_limit_kw
                FROM plan WHERE run_id = $1 ORDER BY phase, ts_end""",
             run_id,
         )
+        drafted = await conn.fetchval(
+            "SELECT payload FROM event WHERE run_id = $1 AND kind = 'plan_drafted' ORDER BY ts DESC LIMIT 1", run_id)
         await _ensure_decision_table(conn)
         decisions = await conn.fetch(
             "SELECT decision, decided_by, reason, decided_at FROM plan_decision WHERE run_id = $1 ORDER BY id", run_id)
@@ -59,17 +62,44 @@ async def plan_for_run(run_id: str) -> dict:
         p = by_phase.setdefault(r["phase"], {
             "phase": r["phase"], "planner": r["planner"], "reserve_kwh": r["reserve_kwh"],
             "approved_at": r["approved_at"].isoformat() if r["approved_at"] else None,
-            "approved_by": r["approved_by"], "intervals": [],
+            "approved_by": r["approved_by"], "limit_kw": r["limit_kw"], "intervals": [],
         })
         p["intervals"].append({
             "ts_end": r["ts_end"].isoformat(), "setpoint_kw": r["setpoint_kw"], "mode": r["mode"],
+            "price_shift_kw": r["price_shift_kw"], "charge_limit_kw": r["charge_limit_kw"],
         })
     approved = bool(rows) and rows[0]["approved_at"] is not None
     last = decisions[-1]["decision"] if decisions else None
     status = "approved" if approved else "rejected" if last == "rejected" else "pending"
     history = [{"decision": d["decision"], "by": d["decided_by"], "reason": d["reason"],
                 "at": d["decided_at"].isoformat()} for d in decisions]
-    return {"run_id": run_id, "status": status, "decisions": history, "phases": list(by_phase.values())}
+    # The final design's day controls (gateway/orchestrator/design.py), as the day-ahead job drafted them: design name,
+    # peak_day (plain shave) or not, notes, the day's IEX price per interval (Rs/kWh, null if prices were not used),
+    # the peak-day threshold and the forecast evening peak. Same for every phase but the night charge.
+    ctl = (json.loads(drafted) if isinstance(drafted, str) else drafted or {}).get("controls") or {}
+    first = next(iter(ctl.values()), None) or {}
+    controls = {k: first.get(k) for k in ("design", "peak_day", "notes", "prices_rs_per_kwh", "peak_day_kw",
+                                          "forecast_evening_peak_kw")} if first else None
+    if controls is not None:
+        controls["night_charge_kwh"] = {ph: (c or {}).get("night_charge_kwh") for ph, c in ctl.items()}
+        # Peak days plan without prices; the console still draws the day's IEX curve, marked as not used.
+        controls["prices_used"] = controls["prices_rs_per_kwh"] is not None
+        if not controls["prices_used"] and rows:
+            controls["prices_rs_per_kwh"] = _interval_prices([r["ts_end"] for r in rows if r["phase"] == rows[0]["phase"]])
+    return {"run_id": run_id, "status": status, "decisions": history, "controls": controls,
+            "phases": list(by_phase.values())}
+
+
+def _interval_prices(ts_ends) -> list | None:
+    """IEX DAM Rs/kWh for each 15-min interval (by its start hour, IST), most recent year with that date."""
+    from datetime import timedelta
+    from gateway.orchestrator.design import PRICE_FILE
+    if not PRICE_FILE.exists():
+        return None
+    from eval.iex_prices import latest_same_date, load
+    starts = [t - timedelta(minutes=15) + timedelta(hours=5, minutes=30) for t in ts_ends]
+    prices = latest_same_date(load(PRICE_FILE), {t.date().isoformat() for t in starts})
+    return [prices[t.date().isoformat()][t.hour] if t.date().isoformat() in prices else None for t in starts]
 
 
 async def _ensure_decision_table(conn) -> None:
