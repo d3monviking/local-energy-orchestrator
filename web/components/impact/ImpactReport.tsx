@@ -359,7 +359,7 @@ export default function ImpactReport() {
 
         <div className={card}>
           <h2 className="text-base font-semibold">Scaled to 1,000 transformers</h2>
-          <p className={`text-xs ${dim} mb-3`}>Ranges across the three settings.</p>
+          <p className={`text-xs ${dim} mb-3`}>If deployed on overloaded DTs. Ranges across the three settings.</p>
           <Rows rows={[
             ["Investment", `₹${range(sc.investment_cr)} Cr`],
             ["Power purchase saved", `₹${range(sc.power_purchase_saved_cr_per_year)} Cr/yr`],
