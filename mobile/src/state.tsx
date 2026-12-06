@@ -23,8 +23,9 @@ export type Settings = {
   follow: boolean;
 };
 
-/** The shared clock as last polled; `reachable` false when the last poll failed. */
-export type SharedClock = SharedReplay & { reachable: boolean };
+/** The shared clock as last polled; `reachable` false when the last poll failed.
+ *  `polledAt` (Date.now() at the poll) lets the app tick on between polls. */
+export type SharedClock = SharedReplay & { reachable: boolean; polledAt?: number };
 
 const DEFAULTS: Settings = {
   household: null,
@@ -46,6 +47,9 @@ type AppState = Settings & {
   setShared: (s: SharedClock | null) => void;
   /** Following and the shared clock has a run loaded: runId/at come from it. */
   following: boolean;
+  /** While following, the shared clock's moment to the minute, ticking between
+   *  polls like the consoles do (`at` is the same moment rounded down to 5 minutes). */
+  clockAt: string | null;
   apiUrl: string;
   update: (patch: Partial<Settings>) => void;
   t: (key: StringKey) => string;
@@ -60,6 +64,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings>(DEFAULTS);
   const [ready, setReady] = useState(false);
   const [shared, setShared] = useState<SharedClock | null>(null);
+  // The shared clock's current minute, advanced locally between polls while
+  // it plays (sim_time + speed x time since the poll), as the web consoles do.
+  // The timer remembers which poll its minute belongs to.
+  const [live, setLive] = useState<{ poll: SharedClock; min: number } | null>(null);
+  useEffect(() => {
+    if (!settings.follow || !shared?.sim_time || !shared.playing || !shared.reachable || !shared.polledAt) return;
+    const poll = shared;
+    const end = poll.sim_end ? Date.parse(poll.sim_end) : Infinity;
+    const id = setInterval(() => {
+      const t = Date.parse(poll.sim_time as string) + poll.speed * (Date.now() - (poll.polledAt as number));
+      const min = Math.floor(Math.min(t, end) / 60000);
+      setLive((prev) => (prev?.poll === poll && prev.min === min ? prev : { poll, min }));
+    }, 250);
+    return () => clearInterval(id);
+  }, [settings.follow, shared]);
+  const clockMin = !settings.follow || !shared?.sim_time ? null
+    : live?.poll === shared ? live.min : Math.floor(Date.parse(shared.sim_time) / 60000);
 
   useEffect(() => {
     AsyncStorage.getItem(KEY)
@@ -82,15 +103,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AppState>(() => {
     const scale = settings.largeText ? 1.3 : 1;
-    const following = settings.follow && !!shared?.run_id && !!shared.sim_time;
+    const following = settings.follow && !!shared?.run_id && clockMin != null;
+    const clockAt = following ? new Date(clockMin! * 60000).toISOString().replace('.000Z', 'Z') : null;
     return {
       ...settings,
       // While following, the shared clock decides the day and the moment.
       runId: following ? (shared!.run_id as string) : settings.runId,
-      at: following ? floorToMinutes(shared!.sim_time as string, 5) : settings.at,
+      at: following ? floorToMinutes(clockAt!, 5) : settings.at,
       shared,
       setShared,
       following,
+      clockAt,
       ready,
       apiUrl: settings.apiUrlOverride || defaultApiUrl(),
       update,
@@ -98,7 +121,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       td: (key, fallback) => translateDynamic(settings.lang, key, fallback),
       fs: (size) => Math.round(size * scale),
     };
-  }, [settings, ready, update, shared]);
+  }, [settings, ready, update, shared, clockMin]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

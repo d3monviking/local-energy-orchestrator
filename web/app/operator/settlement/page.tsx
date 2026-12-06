@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import RunSelect, { LoadState, getJSON, useRunParam } from "@/components/operator/RunSelect";
 import { formatRupees } from "@/lib/format";
 
+const wholeRupees = (rs: number) => `₹${Math.round(rs).toLocaleString("en-IN")}`;
+
 const RUNS = ["normal", "load_shedding", "outage", "surplus"];
 
 type LedgerRow = {
@@ -11,6 +13,15 @@ type LedgerRow = {
   matched_kwh: number | null; amount_paise: number; payout_scaling_factor: number;
   linked_event_id: string | null; running_balance_paise: number;
 };
+/** The operator's yearly revenue for the demo transformer (peri-urban, 100 kVA),
+ *  from web/public/final_design.json (eval/reports/final_summary.py). */
+type Revenue = { dfpo_capacity: number; evening_energy: number; energy_settlement: number; backup_fees: number };
+const REVENUE_LINES: { key: keyof Revenue; label: string; note: string }[] = [
+  { key: "evening_energy", label: "Evening energy fee", note: "Paid by BESCOM for each kWh the batteries deliver in the evening peak." },
+  { key: "dfpo_capacity", label: "DFPO capacity", note: "Paid by BESCOM out of the DFPO penalty it avoids: peak demand taken off the transformer, at ₹2,000 per kW-year." },
+  { key: "backup_fees", label: "Backup fees", note: "Paid by critical premises for power through outages." },
+];
+
 type LedgerResponse = {
   run_id: string;
   by_stream: { entry_type: string; n_entries: number; total_paise: string }[];
@@ -21,8 +32,7 @@ type LedgerResponse = {
 
 const STREAMS: { key: string; label: string; note: string }[] = [
   { key: "dr_incentive", label: "Demand response", note: "Per event, for pumps moved, ACs eased and SMS offers kept. Paid first." },
-  { key: "absorption_payment", label: "Solar soaked up", note: "For rooftop solar the batteries stored instead of it being exported." },
-  { key: "discharge_rebate", label: "Evening rebate", note: "A share of the battery's evening discharge, for households that took part." },
+  { key: "absorption_payment", label: "Solar stored, ₹2/unit", note: "₹2 for each unit of rooftop solar the batteries store, on top of BESCOM net metering." },
   { key: "backup_fee", label: "Backup power", note: "Charged to critical premises for power during an outage." },
 ];
 
@@ -31,6 +41,16 @@ export default function SettlementPanel() {
   const [ledger, setLedger] = useState<LedgerResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [revenue, setRevenue] = useState<{ lines: Revenue; total: number; paidOut: number } | null>(null);
+  useEffect(() => {
+    fetch("/final_design.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const op = d?.regions?.peri?.operator;
+        if (op) setRevenue({ lines: op.revenue_per_year_rs, total: op.revenue_total_per_year_rs, paidOut: op.paid_to_solar_homes_per_year_rs });
+      })
+      .catch(() => {});
+  }, []);
 
   const load = useCallback(async () => {
     setError(null);
@@ -43,19 +63,24 @@ export default function SettlementPanel() {
   }, [run]);
   useEffect(() => { load(); }, [load]);
 
+  // Only payment types still in use. Old battery-rebate entries (withdrawn) are
+  // left out of every total, and the page says how many.
+  const rows = useMemo(() => (ledger ? ledger.rows.filter((r) => STREAMS.some((s) => s.key === r.entry_type)) : []), [ledger]);
+  const dropped = ledger ? ledger.rows.length - rows.length : 0;
+
   const streams = useMemo(() => {
     if (!ledger) return [];
     return STREAMS.map((s) => {
-      const rows = ledger.rows.filter((r) => r.entry_type === s.key);
-      const funded = rows.length ? Math.min(...rows.map((r) => r.payout_scaling_factor)) : null;
-      return { ...s, n: rows.length, paid: rows.reduce((a, r) => a + r.amount_paise, 0), funded };
+      const mine = rows.filter((r) => r.entry_type === s.key);
+      const funded = mine.length ? Math.min(...mine.map((r) => r.payout_scaling_factor)) : null;
+      return { ...s, n: mine.length, paid: mine.reduce((a, r) => a + r.amount_paise, 0), funded };
     }).filter((s) => s.n > 0);
-  }, [ledger]);
+  }, [ledger, rows]);
 
   const households = useMemo(() => {
     if (!ledger) return [];
     const by = new Map<string, Record<string, number>>();
-    for (const r of ledger.rows) {
+    for (const r of rows) {
       const h = by.get(r.household_id) ?? {};
       h[r.entry_type] = (h[r.entry_type] ?? 0) + r.amount_paise;
       by.set(r.household_id, h);
@@ -63,11 +88,11 @@ export default function SettlementPanel() {
     return [...by.entries()]
       .map(([id, amounts]) => ({ id, amounts, total: Object.values(amounts).reduce((a, b) => a + b, 0) }))
       .sort((a, b) => b.total - a.total || a.id.localeCompare(b.id));
-  }, [ledger]);
+  }, [ledger, rows]);
 
   const FEE = "backup_fee";
-  const payout = ledger ? ledger.rows.filter((r) => r.entry_type !== FEE).reduce((a, r) => a + r.amount_paise, 0) : 0;
-  const fees = ledger ? ledger.rows.filter((r) => r.entry_type === FEE).reduce((a, r) => a + r.amount_paise, 0) : 0;
+  const payout = rows.filter((r) => r.entry_type !== FEE).reduce((a, r) => a + r.amount_paise, 0);
+  const fees = rows.filter((r) => r.entry_type === FEE).reduce((a, r) => a + r.amount_paise, 0);
   const nPaid = households.filter((h) => Object.entries(h.amounts).some(([k, v]) => k !== FEE && v > 0)).length;
   const unfunded = streams.filter((s) => s.funded === 0);
   const cols = streams.map((s) => s.key);
@@ -145,7 +170,47 @@ export default function SettlementPanel() {
                 day&apos;s payout budget, and nothing was left for these. The claims stay on record for each household.
               </p>
             )}
+            {dropped > 0 && (
+              <p className="mt-3 max-w-[72ch] text-sm text-[var(--leo-text-dim)]">
+                {dropped} battery-rebate {dropped === 1 ? "entry" : "entries"} from this recording {dropped === 1 ? "is" : "are"} left out: that payment has been withdrawn.
+              </p>
+            )}
           </section>
+
+          {revenue && (
+            <section aria-labelledby="revenue" className="mt-10">
+              <h2 id="revenue" className="text-lg font-semibold">Where the operator&apos;s money comes from</h2>
+              <p className="mt-1 max-w-[72ch] text-sm text-[var(--leo-text-dim)]">
+                Yearly figures for this transformer from the LEO study, at BESCOM&apos;s maximum fee. Households pay nothing; solar homes are paid
+                {" "}{wholeRupees(revenue.paidOut)} a year out of this.
+              </p>
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full min-w-[640px] text-sm">
+                  <thead className="text-left text-[13px] text-[var(--leo-text-dim)]">
+                    <tr className="border-b border-[var(--leo-border)]">
+                      <th className="py-2 pr-4 font-normal">Revenue</th>
+                      <th className="py-2 pr-4 text-right font-normal">Per year</th>
+                      <th className="py-2 font-normal">Paid by</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {REVENUE_LINES.map((l) => (
+                      <tr key={l.key} className="border-b border-[var(--leo-border)]">
+                        <td className="py-2.5 pr-4 font-medium">{l.label}</td>
+                        <td className="py-2.5 pr-4 text-right tabular-nums">{wholeRupees(revenue.lines[l.key])}</td>
+                        <td className="py-2.5 text-[var(--leo-text-dim)]">{l.note}</td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td className="py-2.5 pr-4 font-semibold">Total</td>
+                      <td className="py-2.5 pr-4 text-right font-semibold tabular-nums">{wholeRupees(revenue.total)}</td>
+                      <td />
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
 
           <section aria-labelledby="by-household" className="mt-10">
             <h2 id="by-household" className="text-lg font-semibold">By household</h2>

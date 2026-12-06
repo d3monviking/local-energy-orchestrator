@@ -67,6 +67,9 @@ export default function DrEventsView() {
             gets an SMS: LEO picks, for each household, whether to simply ask or to offer ₹25, ₹50 or ₹100, based on how that household has
             responded before.
           </p>
+          <p className="mt-2 max-w-[72ch] text-sm">
+            Demand response rarely fires: the battery covers the evening peak. Offers go out only if the forecast still exceeds the rating.
+          </p>
         </div>
         <RunSelect runs={RUNS} value={run} onChange={setRun} />
       </div>

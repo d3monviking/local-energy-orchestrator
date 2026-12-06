@@ -10,9 +10,12 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 
+from functools import lru_cache
+
 from fastapi import APIRouter, Body, HTTPException
 
 from cloud import db, explain
+from eval import iex_prices
 
 router = APIRouter()
 
@@ -269,3 +272,20 @@ async def backup_premises(run_id: str) -> list[dict]:
                     "priority": pr, "limit_a": BACKUP_LIMIT_A[pr], "limit_kw": BACKUP_LIMIT_A[pr] * nominal / 1000,
                     "intervals": by_id.get(p["id"], [])})
     return sorted(out, key=lambda x: (x["priority"], x["household_id"]))
+
+
+@lru_cache(maxsize=1)
+def _iex_prices() -> dict[str, list[float]]:
+    return iex_prices.load()
+
+
+@router.get("/api/prices/{date}")
+async def day_ahead_prices(date: str) -> dict:
+    """IEX day-ahead market prices for one date, hour by hour in Rs/kWh
+    (eval/data/iex_dam_hourly.csv, the prices the day-ahead plan and the
+    economics use). 404 when the date is not in the file."""
+    hours = _iex_prices().get(date)
+    if hours is None:
+        raise HTTPException(404, f"no IEX day-ahead prices for {date}")
+    return {"date": date, "source": "IEX day-ahead market, hourly mean of 15-minute MCPs",
+            "unit": "Rs/kWh", "hours": [{"hour_ist": h, "rs_per_kwh": round(v, 3)} for h, v in enumerate(hours)]}

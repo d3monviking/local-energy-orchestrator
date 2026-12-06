@@ -76,3 +76,13 @@ Set `LEO_WEBHOOK_URL` (and optionally `LEO_WEBHOOK_SECRET`). Unset, nothing is q
 * **Signed** with `LEO_WEBHOOK_SECRET`: `X-LEO-Signature: sha256=<hex HMAC-SHA256 of the raw body>`.
 * **Changes of window while a problem continues are not pushed**; a change of severity, an outage ending or a prediction being
   confirmed is.
+
+---
+
+## Operator console addition: day-ahead prices
+
+Served by `cloud/routes/operator.py`. Added by the Household stream for the Plan page's price curve.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/prices/{date}` | `{date, source, unit: "Rs/kWh", hours[{hour_ist, rs_per_kwh}]}`: 24 IEX day-ahead prices for an ISO date, from `eval/data/iex_dam_hourly.csv` (`eval/iex_prices.load()`). 404 when the date is missing. |

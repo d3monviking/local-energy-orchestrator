@@ -7,19 +7,19 @@ import { AppState } from 'react-native';
 
 import { request } from './api/client';
 import type { SharedReplay } from './api/types';
-import { useApp } from './state';
+import { useApp, type SharedClock } from './state';
 
 const POLL_MS = 2000;
 
 export function ReplayFollower() {
   const { follow, apiUrl, setShared } = useApp();
-  const last = useRef<SharedReplay | null>(null);
+  const last = useRef<SharedClock | null>(null);
 
   const poll = useCallback(async () => {
     try {
       const s = await request<SharedReplay>(apiUrl, '/api/replay/state');
-      last.current = s;
-      setShared({ ...s, reachable: true });
+      last.current = { ...s, reachable: true, polledAt: Date.now() };
+      setShared(last.current);
     } catch {
       // keep the last known state, marked as unreachable
       setShared(last.current ? { ...last.current, reachable: false } : null);
@@ -60,7 +60,7 @@ export function useReplayControls() {
     async (action: 'load' | 'play' | 'pause' | 'seek' | 'speed', body?: object): Promise<string | null> => {
       try {
         const s = await request<SharedReplay>(apiUrl, `/api/replay/${action}`, { method: 'POST', body: body ?? {} });
-        setShared({ ...s, reachable: true });
+        setShared({ ...s, reachable: true, polledAt: Date.now() });
         return null;
       } catch (e: unknown) {
         return e instanceof Error ? e.message : String(e);

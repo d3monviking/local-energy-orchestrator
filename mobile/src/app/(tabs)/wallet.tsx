@@ -34,7 +34,6 @@ export default function WalletScreen() {
               <View style={{ flexDirection: 'row', marginTop: space.m, paddingTop: space.m, borderTopWidth: 1, borderTopColor: tint(colors.bg, 0.15) }}>
                 <Split label={t('splitOffers')} paise={e.by_type.dr_incentive} />
                 <Split label={t('splitSolar')} paise={e.by_type.absorption_payment} />
-                <Split label={t('splitBattery')} paise={e.by_type.discharge_rebate} />
               </View>
             </View>
           </Section>
