@@ -69,3 +69,13 @@ def test_stream2_pays_absorbed_solar_capped_at_discharge():
     assert dict(zip(out["household_id"], out["amount_paise"])) == {"A": 600, "B": 200}
     out = solar_contribution_payments(absorbed, discharge_kwh=2.0, paise_per_kwh=200)
     assert np.isclose(out["matched_kwh"].sum(), 2.0) and set(out["entry_type"]) == {"absorption_payment"}
+
+
+def test_dr_paid_at_the_window_iex_price():
+    from cloud.settlement.run_settlement import window_iex_rs_per_kwh
+    from eval.iex_prices import latest_same_date, load
+    from gateway.orchestrator.design import PRICE_FILE
+    d = date(2026, 4, 27)
+    p = latest_same_date(load(PRICE_FILE), {d.isoformat()})[d.isoformat()]
+    s = pd.Timestamp("2026-04-27 12:30", tz="UTC")             # 18:00-20:00 IST
+    assert np.isclose(window_iex_rs_per_kwh(s, s + pd.Timedelta(hours=2), d), (p[18] + p[19]) / 2)

@@ -193,19 +193,39 @@ def _load_dispatch_df(conn, run_id: str) -> pd.DataFrame:
     return df
 
 
+def window_iex_rs_per_kwh(start, end, plan_date: date_cls) -> float:
+    """Mean IEX DAM price (Rs/kWh) over a window's quarter-hours, the most recent year with that date
+    (eval/iex_prices.py, as the planner and the sweep price days); 0 if the price table is not here."""
+    from gateway.orchestrator.design import PRICE_FILE
+    if not PRICE_FILE.exists():
+        return 0.0
+    from eval.iex_prices import latest_same_date, load
+    ts = pd.date_range(pd.Timestamp(start), pd.Timestamp(end), freq="15min", inclusive="left")
+    ist = ts.tz_convert("Asia/Kolkata")
+    days = {d.isoformat() for d in ist.date}
+    prices = latest_same_date(load(PRICE_FILE), days)
+    vals = [prices[t.date().isoformat()][t.hour] for t in ist if t.date().isoformat() in prices]
+    return float(sum(vals) / len(vals)) if vals else 0.0
+
+
 def settle_dr_incentives(conn, run_id: str, plan_date: date_cls) -> tuple[pd.DataFrame, int]:
-    """Contractual DR incentive: chosen level x event rate x verified
-    kWh, paid first from the budget (§12.2) — not scaled down here."""
+    """Contractual DR incentive: the verified kWh at the event window's IEX price, or the flat offer if more; paid
+    first from the budget (§12.2), not scaled down here."""
     df = pd.read_sql(
-        """SELECT o.household_id, o.level, o.verified_kwh, e.id AS event_id, e.v_paise_kwh
+        """SELECT o.household_id, o.level, o.verified_kwh, e.id AS event_id, e.v_paise_kwh,
+                  e.window_start, e.window_end
            FROM dr_offer o JOIN dr_event e ON e.run_id = o.run_id AND e.id = o.event_id
            WHERE o.run_id = %s AND o.replied AND o.verified_kwh IS NOT NULL""",
         conn, params=(run_id,),
     )
     rows = []
     for _, r in df.iterrows():
-        # Flat offer (rupees per event), owed once the reduction is verified.
-        amount_paise = round(r["level"] * 100) if (r["verified_kwh"] or 0) > 0 else 0
+        # What the home saved BESCOM: its verified kWh at the IEX day-ahead price of the event window (the power BESCOM
+        # did not buy then), or the flat offer it accepted if that is more. A Rs 0 ask still pays the saving
+        # (BYPL's pilot paid Rs 1/kWh; TPDDL BDR Rs 50-100 an event).
+        kwh = float(r["verified_kwh"] or 0)
+        saved_paise = kwh * 100 * window_iex_rs_per_kwh(r["window_start"], r["window_end"], plan_date)
+        amount_paise = round(max(r["level"] * 100, saved_paise)) if kwh > 0 else 0
         if amount_paise <= 0:
             continue
         rows.append({
