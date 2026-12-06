@@ -1,6 +1,6 @@
 # Handoff to Person B: demo video
 
-First written 2026-12-06; **updated 2026-12-06 after PRs #14 and #15 and after P1/P2 landed on main.** The aim is a recorded demo video, so everything here is about what appears on screen.
+First written 2026-12-06; **updated 2026-12-06 after PRs #14 and #15 and P1/P2, and again after the demo world became the figure world.** The aim is a recorded demo video, so everything here is about what appears on screen.
 
 The final design and every number come from `docs/results_r5.md` sections J.5–J.10.
 
@@ -11,8 +11,47 @@ The final design and every number come from `docs/results_r5.md` sections J.5–
 | P1: recorded day runs the final design | A | **Done on main** (`a8c1936`, `500c0a1`, `4072cec`) |
 | P2: settlement for the final design | A | **Done on main** (`5b93d78`, `c398e76`, `130379e`) |
 | P3: DISCOM Impact page | B | Done (PR #14) |
-| P4: app and operator copy, IEX price curve | B | Done (PR #15); a few follow-ups below |
+| P4: app and operator copy, IEX price curve | B | Done (PR #15). The follow-ups are now done on A's side too (below) |
 | P5: follow the clock | B | Done (PR #15) |
+| Demo world = the figure world, extra demo days, audit and imbalance history | A | **Done on main** (this update) |
+
+### Second update (2026-12-06, later): what changed after your PRs
+
+- **The recorded world is now the figure world.**
+  - `scenario.yaml` is the calibrated peri-urban world the headline figures use (`scenario_calibrated_r3.yaml`): appliance mix with washers and EVs, pump habits, unrecorded load, 30% smart-plug share.
+  - The one change is 25% rooftop solar instead of 0.5% (the results' `pv25` variant), so the video can show solar homes being paid.
+  - The old demo world is `scenario_demo_v1.yaml`.
+- **Two more recorded days, each with and without LEO:**
+  - `price_day` (12 Nov): an ordinary day on IEX prices, with the rating guard;
+  - `night_charge` (13 Jan): the batteries buy 86 kWh at night.
+  - Both are registered in `cloud/explain.py`, the operator console (`RunSelect`, the overview's scenarios, Plan, Live, DR, Settlement), `DISCOM_RUNS` and the app's `RUN_LABELS`.
+- **`history` run:** 30 days of busbar CT readings and BESCOM bills before the peak day. `python -m cloud.recommendations` then runs the phase-imbalance check and the energy audit, so **two new DISCOM cards** appear on the peak day:
+  - "Phases unevenly loaded, repeatedly": move about 3 kW of evening load from R to B;
+  - "Energy unaccounted for at the transformer".
+
+  `history` is not a replay; it's left out of the run catalog.
+- **Pages I changed** (please pull before touching them):
+  - **Operator Plan:**
+    - the price curve now comes from `/api/plan`'s `controls`: each quarter-hour at its own date's price, from 05:30 to 05:30, so night charging sits on the right night's prices;
+    - dashed, with a "Peak day: prices not used" badge, when `prices_used` is false;
+    - a one-line reason ("Forecast peak day: … plainly shave the peak" or "Ordinary day: the batteries follow IEX prices … rating guard");
+    - "rating guard on" on the rating line;
+    - the plug card (pumps, washers and EVs, 2 h, free, no payment);
+    - AC rows removed.
+    - `/api/prices/{date}` is still there, but the page no longer uses it.
+  - **Operator DR:**
+    - plug card ("Pumps, washers and EVs moved to midday", the split by appliance, the 2-h slot, free/no payment);
+    - AC card removed;
+    - the intro says SMS responders are paid at least the IEX value of what they saved.
+  - **Elsewhere:**
+    - Settlement's DR note;
+    - the Glossary (peak day, sunny day, DR);
+    - the overview's "ACs cycled down" banner line removed;
+    - the DISCOM Flexibility page's automated-DR copy.
+  - **App copy, `mobile/src/i18n.ts`, EN and KN:**
+    - `role_pump_home`, `kind_pump_shift`, `steps_pump_*`, `eveningShareBody`, `prog_pump_shift`, `why_pump_fee` (now "free, no payment") and `event_dr_auto_shift`;
+    - `faqZeroA` now has the fixed-₹2 answer.
+- **No more midday overvoltage.** The calibrated world's load absorbs the rooftop export even at 25% solar. The 11 Feb sunny day is still the year's biggest export day (575 kWh), and the batteries store about 150 kWh of it. Its story is now "stores the solar homes' export (₹2/unit) for the evening", not "fixes high voltage". I changed the Glossary to match. Please check your own copy for "overvoltage" on the sunny day.
 
 ## What the final design is (for on-screen copy)
 
@@ -40,61 +79,39 @@ The final design and every number come from `docs/results_r5.md` sections J.5–
 
 ```bash
 git pull
-docker compose up -d --build          # rebuilds gateway + cloud with the final design
+docker compose up -d --build          # rebuilds gateway + cloud
 export POSTGRES_PORT=5433
-python -m world.build                 # also applies migration 007 (plan controls)
-python -m sim.loop --offline          # normal, baseline, offline, outage, load_shedding, surplus, surplus_baseline
+python -m world.build                 # the new world; clears old recordings first; applies migration 007
+python -m sim.loop --offline          # every recording below, plus the 30-day history (about 15 min)
 python -m cloud.settlement.run_settlement
-python -m cloud.recommendations
+python -m cloud.recommendations       # also the imbalance and energy-audit cards
 ```
 
-What you should see (my run, same seed):
+What you should see (my run, same seed, 0 trips in every run):
+
+| Recording | No LEO → LEO |
+|---|---|
+| Peak day, 27 Apr (`normal`) | Peak loading 171 → 125%, hot-spot 156 → 111 °C |
+| Sunny day, 11 Feb (`surplus`) | 154 → 106% |
+| Price day, 12 Nov (`price_day`) | 154 → 109% |
+| Night-charge day, 13 Jan (`night_charge`) | 153 → 105%; 86 kWh bought at night |
+
 - **Peak day, 27 Apr** (`normal`):
-  - forecast 153.5 kW against the 130.4 kW peak-day threshold, so it's a **peak day: plain shave, no prices**;
-  - peak cut 54.7 kW, 0 trips;
-  - plugs moved 10 homes' pumps (7.5 kWh) to 10:30 IST.
-- **Surplus day, 11 Feb:** an ordinary day, so it's price-aware with a 31.7 kW/phase guard.
+  - it's a forecast peak day (forecast 138.0 kW against the 125.3 kW threshold): plain shave, prices not used;
+  - the plugs moved 11 homes (6 pumps, 6 washers) to 10:45 IST, 4.3 kWh.
+- **Sunny, price and night-charge days:** ordinary days, so they're price-aware with a 31.7 kW/phase guard.
 - **Settlement:**
-  - 38 solar homes, 75.5 kWh, ₹151 at ₹2/unit;
-  - SMS DR: 6 homes, ₹0.67–8.83 each, ₹23.49 in total, at about ₹9.8/kWh IEX;
-  - backup fees: 6 premises, ₹136.80;
+  - 38 solar homes, 78.3 kWh, ₹156.50 at ₹2/unit (scaling 1.0);
+  - SMS DR: 17 homes, ₹0.88–6.82 each, ₹52.69 in total (about ₹10/kWh, the evening IEX price);
+  - backup fees: 6 premises, ₹158.40;
   - no `discharge_rebate` rows.
-- Night charging doesn't trigger on either recorded day (it's a winter thing).
 
 ## Follow-ups on your pages
 
-### Operator Plan page: use the plan's own controls
-
-`GET /api/plan/{run_id}` now returns what the planner actually used, so the page can show *why* the battery did what it did:
-- top-level `controls`:
-  - `design`, `peak_day`, `notes` (e.g. "forecast peak day: plain peak shave, no prices, no guard");
-  - `prices_rs_per_kwh` (per interval) and `prices_used`;
-  - `peak_day_kw`, `forecast_evening_peak_kw`, `night_charge_kwh` per phase;
-- per phase, `limit_kw`: the rating guard, or null on a peak day;
-- per interval, `price_shift_kw` and `charge_limit_kw`.
-
-Please change three things:
-1. **The recorded peak day (27 Apr) does not use prices.** If the page draws the IEX curve there as if it drove the plan, the video says the wrong thing. When `controls.prices_used` is false, draw the curve dashed or greyed, captioned "IEX price (not used: peak day, plain shave)". Add a "Peak day" badge from `controls.peak_day` and show `notes`. On an ordinary day (the 11 Feb surplus run) show it solid: "Charges in the cheapest hours, discharges in the dearest".
-2. Draw the **rating guard** as a horizontal line from `limit_kw` when it isn't null.
-3. You can keep `/api/prices/{date}`, but for the plan, prefer `controls.prices_rs_per_kwh`: it is exactly what the planner saw, per interval.
-
-### Operator DR page: the plug card is out of date
-
-The `auto_dr` event payload is now the solar-hours shift:
-- new fields: `kind: "solar_shift"`, `slot_ist`, `slot_hours` (2.0), `homes_by_appliance`, `enrolled_homes`, `payment_rs` (0);
-- the old `pump_homes`, `pump_slot_ist`, `pump_kwh` keys are still there.
-
-Change on the page:
-- **Title:** "Pumps, washers and EVs moved to midday".
-- **Caption:** "Smart plugs run them for 2 hours on midday solar instead of the evening (17:00–23:00). Free plug, no payment." Replace "for an hour … instead of 18:00–19:00".
-- **Breakdown:** use `homes_by_appliance` for the split.
-- **AC card and intro:** drop the AC card. Change the intro line "Enrolled pumps and ACs respond automatically" to "Enrolled pumps, washers and EVs".
-- **SMS DR rows:** amounts are now small rupee figures, the IEX value of the saved kWh. If there's a "paid" column, a caption like "paid what the saved units were worth at that hour's IEX price" helps.
-
-### Household app
-
-- The DR-shift SMS text is already updated on my side (`cloud/message_templates.py`): "Your smart plug will run your pump, washing machine or EV at {slot} {day} on neighbourhood solar, not in the evening." The Kannada text is updated too. The household API's role text is now "Smart plug: pump / washer / EV runs at midday on neighbourhood solar".
-- After the re-record, check that the wallet shows the full ₹2/unit and that no "Battery rebate" rows remain.
+The Plan and DR page changes I asked for are done (see "Second update" above). What's left for you:
+- After the re-record, check that the wallet shows the full ₹2/unit, then remove the "left out" note (Settlement) and the "Battery rebate" label (app).
+- `poolScaled` and `whyScaled` can go: nothing is scaled any more.
+- The new recordings and the two new DISCOM cards (`recurring_phase_imbalance`, `dt_energy_loss`): check that they look right in your DISCOM pages and the replay clock.
 
 ### DISCOM Impact page (optional)
 
@@ -110,19 +127,11 @@ The main figures in `final_design.json` stay as they are (DTs as found).
 
 ## Things to know before you say them on camera
 
-- **Energy audit and phase-imbalance cards** are built (`cloud/energy_audit.py`, `cloud/imbalance.py`, with a scheduler and tests). They need billed-energy data and about 2 weeks of CT data, so the 1-day recording shows no cards. Mention them as "built in", not as a result.
+- **Energy audit:** the card is real output, but don't quote its percentage on camera yet.
+  - It reads about 76% of the DT's net input as unbilled. That isn't a bug: the calibrated world's "unrecorded load", fitted to BESCOM's DT failure rates, is about half of all the energy the transformer carries. Rooftop export also nets against the input.
+  - This is being checked on A's side, because BESCOM's reported losses are far lower (Hoskote 12.8%). Say "LEO audits every DT's energy against billing and flags the phase to inspect" and show the card, not the number.
 - **Smart plugs are simulated** in the world (`sim/loop.py`), not driven by the gateway. That's fine for the video: say "smart plugs move…", not "LEO's gateway switches…".
-- **The demo world isn't the figure world.** The recorded neighbourhood has more solar and only pumps on plugs. The headline figures come from the calibrated r3 worlds. Keep the recording for "how it works" and the Impact page for the numbers.
-- **Other demo days that look good** (from a screen of 84 days, demo world, no LEO → LEO). They can be recorded with `--plan-date` / `--surplus-date` if we want them:
-
-  | Day | What it shows | Change |
-  |---|---|---|
-  | 11 Apr 2026 | Peak relief | 160 → 103 kW (192% → 130% loading), overload 173 → 39 kVAh |
-  | 12 Nov 2025 | Ordinary price-aware day | Overload 52 → 0, IEX ₹1,154 saved |
-  | 13 Jan 2026 | Night charging | IEX ₹1,009 saved |
-  | 8 Sep 2026 | Unplanned outages | All 1,062 critical-premise minutes backed up |
-  | 13 Mar 2026 | Load shedding | All 540 critical-premise minutes served; overload 74 → 1 kVAh |
-  | 8 May 2026 | Undervoltage | 206 → 118 customer-hours |
+- **Rebalancing:** the imbalance card asks BESCOM to move about 3 kW from R to B. J.10 (above) is what that is worth.
 
 ## Not needed for the video
 
