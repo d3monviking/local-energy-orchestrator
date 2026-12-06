@@ -304,7 +304,12 @@ def settle_normal_day(conn, plan_date: date_cls, feeder_phase_by_hhid: dict[str,
           f"{evening_kwh:.1f} evening kWh -> energy {energy_paise}p")
     monthly_revenue_paise = dfpo_paise  # the day's own revenue, kept for period_revenue and the fallback
 
-    claims = pd.concat([stream1, stream2], ignore_index=True) if len(stream1) or len(stream2) else pd.DataFrame(
+    # The final design's Stream 2 is a fixed Rs 2 per stored rooftop kWh, priced into the operator's costs (the NPV
+    # counts it in full): it is a contract rate, paid in full and never scaled by the payout pool. Only the older
+    # pooled streams (Stream 1, the discharge rebate) share the pool.
+    fixed_rate = STREAM2_BASIS == "solar_contribution"
+    pooled = [stream1] if fixed_rate else [stream1, stream2]
+    claims = pd.concat(pooled, ignore_index=True) if any(len(x) for x in pooled) else pd.DataFrame(
         columns=["household_id", "date", "entry_type", "amount_paise"]
     )
     annual_pool = annual_stream_pool_paise()
@@ -328,6 +333,8 @@ def settle_normal_day(conn, plan_date: date_cls, feeder_phase_by_hhid: dict[str,
         writer.add_dataframe(incentives_df)
     if len(scaled_claims):
         writer.add_dataframe(scaled_claims)
+    if fixed_rate and len(stream2):
+        writer.add_dataframe(stream2)
     ledger_df = writer.to_dataframe()
     if len(ledger_df):
         write_ledger_rows(conn, run_id, ledger_df)
