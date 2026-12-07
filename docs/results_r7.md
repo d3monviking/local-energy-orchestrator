@@ -33,8 +33,11 @@ maintenance + 0.5% insurance of capex/yr. Worlds at ~140% (230 / 544 homes) adde
   evening (the year's peak-demand day 27 Apr on the demo DT: 112% -> 68%) and cuts overload by two-thirds.
 - Urban 157%: LEO raises the year's worst moment 157 -> 164% (likely night top-up on a DT overloaded at night;
   not investigated). Out of scope: that DT needs augmentation.
-- Islanding: ~2-3 IRR points and Rs 2-4 L of BESCOM's share, for hours without power ~73.5 -> ~61 per home per year.
-  An option for BESCOM, not the base case. Rural: use the 1.5x battery.
+- **Base case = the fix + islanding; rural 63 kVA with the 1.5x battery** (owner, 2026-12-08). Islanding costs ~2-3
+  IRR points and Rs 2-4 L of BESCOM's share; in return homes have essential power (150 W: lights, fans, phones) for
+  ~58-63 of their ~73.5 outage hours a year (~80-85%), where without it they have none. Base-case IRR: rural 63 1.5x
+  15.2%, peri 100 15.4%, peri 100 overloaded 13.4%, urban 250 16.3%, urban 250 overloaded 13.5% (target 12-14%);
+  BESCOM keeps Rs 2.41 / 2.68 / 1.10 / 8.69 / 2.97 L. Not run: rural 63 overloaded at 1.5x + islanding.
 - Not run with the fix: rural 25 kVA, urban 250 heavier homes; the savings-ledger table below is from `r7_final`
   (charge cap at the rating, technician cost included), within ~0.2 IRR points of the fix on ordinary DTs.
 
