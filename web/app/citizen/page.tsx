@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { formatRupees } from "@/lib/format";
+import { READ_ONLY } from "@/lib/readOnly";
 
 const CLOUD_API_URL = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:8030";
 const HOUSEHOLD_ID = "HH-103"; // matches lib/auth.ts's stub household session
@@ -78,6 +79,11 @@ export default function CitizenApp() {
   }, []);
 
   const toggleConsent = async (purpose: string, granted: boolean) => {
+    if (READ_ONLY) {   // kept in this browser only; a refresh resets it
+      setSummary((s) => s && { ...s, consent: { ...s.consent, [purpose]: granted } });
+      if (purpose === "dr_offers") setEligible(granted);
+      return;
+    }
     await fetch(`${CLOUD_API_URL}/api/consent/${HOUSEHOLD_ID}/${purpose}?granted=${granted}`, { method: "POST" });
     loadSummary();
     if (purpose === "dr_offers") loadEligibility();

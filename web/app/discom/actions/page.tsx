@@ -5,6 +5,9 @@ import RecommendationCard, { Recommendation } from "@/components/recommendations
 import DayChart from "@/components/operator/DayChart";
 import { RUN_LABEL } from "@/components/operator/RunSelect";
 import { DISCOM_RUNS, PAGE, PageHeader, Section } from "@/components/discom/bits";
+import { READ_ONLY } from "@/lib/readOnly";
+
+const NEXT_STATUS: Partial<Record<Recommendation["status"], Recommendation["status"]>> = { open: "acknowledged", acknowledged: "dispatched", dispatched: "resolved" };
 
 const SEV_COLOR: Record<string, string> = { high: "var(--leo-bad)", medium: "var(--leo-warn)", low: "var(--leo-ok)" };
 
@@ -53,6 +56,9 @@ export default function Actions() {
     setRecs(all.flat());
     setLoading(false);
   };
+  // READ_ONLY: the status moves on in this browser only (open → acknowledged → dispatched → resolved, as the API does).
+  const advanceLocal = (runId: string, recId: string) => setRecs((rs) => rs.map((r) => (r.runId === runId && r.rec_id === recId && NEXT_STATUS[r.status]
+    ? { ...r, status: NEXT_STATUS[r.status]! } : r)));
   useEffect(() => {
     load();
     DISCOM_RUNS.forEach((runId) =>
@@ -105,7 +111,7 @@ export default function Actions() {
                   {rows.filter((r) => r.runId === run)
                     .sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity] || a.window[0].localeCompare(b.window[0]))
                     .map((r) => (
-                      <RecommendationCard key={r.rec_id} runId={r.runId} rec={r} onAdvance={dim ? undefined : load}>
+                      <RecommendationCard key={r.rec_id} runId={r.runId} rec={r} onAdvance={dim ? undefined : READ_ONLY ? () => advanceLocal(r.runId, r.rec_id) : load}>
                         <Evidence rec={r} series={loading2[r.runId]} />
                       </RecommendationCard>
                     ))}

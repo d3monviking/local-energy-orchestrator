@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ist } from "@/components/discom/bits";
+import { READ_ONLY } from "@/lib/readOnly";
 
 const API = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:8030";
 type Notice = { id: number; start: string; end: string; reason: string; cancelled_at: string | null; gateway: { id: string | null; acked_at: string | null; cancel_acked_at: string | null } };
@@ -16,6 +17,9 @@ export default function PlannedCuts() {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [form, setForm] = useState({ start: "", end: "", reason: "", issued: "" });
   const [msg, setMsg] = useState<string | null>(null);
+  // READ_ONLY: cuts announced or cancelled here stay in this page.
+  const [added, setAdded] = useState<Notice[]>([]);
+  const [cancelled, setCancelled] = useState<Record<number, string>>({});
   const load = useCallback(async () => {
     try {
       const r = await fetch(`${API}/api/discom/notices`);
@@ -27,6 +31,13 @@ export default function PlannedCuts() {
   const toIso = (local: string) => (local ? new Date(`${local}:00+05:30`).toISOString() : undefined);   // the form is in IST
   const post = async () => {
     setMsg(null);
+    if (READ_ONLY) {
+      const start = toIso(form.start), end = toIso(form.end);
+      if (!start || !end || end <= start) { setMsg("end must be after start"); return; }
+      setAdded((a) => [{ id: -(a.length + 1), start, end, reason: form.reason, cancelled_at: null, gateway: { id: null, acked_at: null, cancel_acked_at: null } }, ...a]);
+      setForm({ start: "", end: "", reason: "", issued: "" });
+      return;
+    }
     const r = await fetch(`${API}/api/discom/notices/load-shedding`, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ start: toIso(form.start), end: toIso(form.end), reason: form.reason, notice_ts: toIso(form.issued), source: "operator" }),
@@ -34,8 +45,9 @@ export default function PlannedCuts() {
     if (r.ok) { setForm({ start: "", end: "", reason: "", issued: "" }); load(); }
     else setMsg((await r.json().catch(() => ({ detail: r.statusText }))).detail?.toString() ?? "could not be saved");
   };
-  const cancel = async (id: number) => { await fetch(`${API}/api/discom/notices/${id}/cancel`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); load(); };
+  const cancel = async (id: number) => { if (READ_ONLY) { setCancelled((c) => ({ ...c, [id]: new Date().toISOString() })); return; } await fetch(`${API}/api/discom/notices/${id}/cancel`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); load(); };
 
+  const shown = [...added, ...notices].map((n) => (cancelled[n.id] && !n.cancelled_at ? { ...n, cancelled_at: cancelled[n.id] } : n));
   const input = "mt-1.5 block h-9 w-full rounded-md border border-[var(--leo-border)] bg-[var(--leo-bg)] px-2.5 text-sm placeholder:text-[var(--leo-text-dim)]";
   const label = "block text-sm font-medium";
   return (
@@ -52,8 +64,8 @@ export default function PlannedCuts() {
       </div>
       {msg && <p className="mt-2 text-xs text-[var(--leo-bad)]">{msg}</p>}
       <ul className="mt-4 space-y-2">
-        {notices.length === 0 && <li className="text-sm text-[var(--leo-text-dim)]">No planned cuts posted yet.</li>}
-        {notices.map((n) => (
+        {shown.length === 0 && <li className="text-sm text-[var(--leo-text-dim)]">No planned cuts posted yet.</li>}
+        {shown.map((n) => (
           <li key={n.id} className="border-t border-[var(--leo-border)] pt-2 text-sm">
             <span className="font-medium">{ist(n.start)} to {ist(n.end)} IST</span>{n.reason && <span className="text-[var(--leo-text-dim)]"> · {n.reason}</span>}
             {n.cancelled_at && <span className="ml-2 rounded-full border border-[var(--leo-border)] px-2 py-0.5 text-xs">cancelled</span>}

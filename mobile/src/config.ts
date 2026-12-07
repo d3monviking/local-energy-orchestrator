@@ -9,6 +9,10 @@ import Constants from 'expo-constants';
 
 export const API_PORT = 8030;
 
+// The shared replay clock runs only on the local stack. A deployed build sets
+// EXPO_PUBLIC_SHARED_REPLAY=0: the app then never follows it and hides the toggle.
+export const SHARED_REPLAY = process.env.EXPO_PUBLIC_SHARED_REPLAY !== '0';
+
 export function defaultApiUrl(): string {
   const fromEnv = process.env.EXPO_PUBLIC_API_URL;
   if (fromEnv) return fromEnv.replace(/\/+$/, '');

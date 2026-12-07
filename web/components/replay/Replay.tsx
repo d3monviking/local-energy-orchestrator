@@ -11,6 +11,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const API = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:8030";
+// The shared clock runs only on the local stack; a deployed build sets NEXT_PUBLIC_SHARED_REPLAY=0 to hide the bar.
+const SHARED_REPLAY = process.env.NEXT_PUBLIC_SHARED_REPLAY !== "0";
 
 export type ReplayState = {
   run_id: string | null; sim_time: string | null; speed: number; playing: boolean;
@@ -78,6 +80,7 @@ const fmtIst = (ms: number) => new Date(ms).toLocaleString("en-IN", { timeZone: 
 
 export function ReplayBar({ follow, setFollow, replay }: { follow: boolean; setFollow: (v: boolean) => void; replay: ReturnType<typeof useReplay> }) {
   const { state, simMs, error } = replay;
+  if (!SHARED_REPLAY) return null;
   const lo = state?.sim_start ? new Date(state.sim_start).getTime() : 0;
   const hi = state?.sim_end ? new Date(state.sim_end).getTime() : 1;
   return (

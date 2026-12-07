@@ -8,6 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useState } from 'react';
 
 import { useApp } from '../state';
+import { applyLocal, READ_ONLY, recordLocal } from './local-writes';
 import type { Lang } from './types';
 
 const TIMEOUT_MS = 8000;
@@ -85,10 +86,11 @@ export function useApi<T>(path: string | null, opts: { scoped?: boolean; params?
     if (!path || !key) return;
     let cancelled = false;
     request<T>(apiUrl, path, { params, lang })
-      .then((data) => {
+      .then((raw) => {
         if (cancelled) return;
+        const data = applyLocal(path, params, raw);
         setResult({ key, tick, data, error: null, offline: false });
-        AsyncStorage.setItem(key, JSON.stringify(data)).catch(() => {});
+        AsyncStorage.setItem(key, JSON.stringify(raw)).catch(() => {});
       })
       .catch(async (e: unknown) => {
         if (cancelled) return;
@@ -133,7 +135,9 @@ export function useAction() {
       setState({ busy: true, error: null, offline: false });
       try {
         const params = { ...((opts.scoped ?? true) ? { run_id: runId, at } : {}), ...(opts.params ?? {}) };
-        const r = await request<R>(apiUrl, path, { method: 'POST', body: opts.body, params, lang });
+        const r = READ_ONLY
+          ? (recordLocal(path, opts.body, params) as R)
+          : await request<R>(apiUrl, path, { method: 'POST', body: opts.body, params, lang });
         setState({ busy: false, error: null, offline: false });
         return r;
       } catch (e: unknown) {

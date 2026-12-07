@@ -11,6 +11,7 @@
  */
 
 import { useState } from "react";
+import { READ_ONLY } from "@/lib/readOnly";
 
 export type Recommendation = {
   rec_id: string;
@@ -170,6 +171,7 @@ export default function RecommendationCard({
     setBusy(true);
     setFailed(false);
     try {
+      if (READ_ONLY) { onAdvance?.(rec.rec_id); return; }   // the page moves it on in this browser only
       const res = await fetch(`${CLOUD_API_URL}/api/recommendations/${runId}/${rec.rec_id}/advance`, { method: "POST" });
       if (res.ok) onAdvance?.(rec.rec_id);
       else setFailed(true);
