@@ -1,0 +1,153 @@
+# LEO demo video: script (about 5 minutes)
+
+Recorded world: one overloaded 100 kVA transformer in a peri-urban Bengaluru neighbourhood, 180 homes (45 with rooftop solar),
+6 critical premises, on the year's peak day, 27 April. Recorded days: the peak day with LEO, the same day without LEO,
+and the same day with an announced power cut.
+
+**Screens:** operator console (left), household app on a phone with **Follow** on, so it moves with the replay clock (right).
+The DISCOM console replaces the operator console during BESCOM's parts.
+**Narration** is what is spoken. **Screen** is what is on screen while it is spoken.
+
+---
+
+## 1. Intro: the problem (0:00 – 0:35)
+
+**Screen:** Operator → Map. Slowly pan over the neighbourhood: the transformer, the feeder lines, the battery icons on each
+phase, the six critical-premise icons.
+
+**Narration:**
+> This is one distribution transformer in a peri-urban neighbourhood: 100 kVA, feeding 180 homes. That's more homes
+> than it was sized for. Every summer evening, when people come home, switch on fans, coolers and lights, it runs past
+> its rating. That heats the transformer, shortens its life, and is how transformers fail.
+>
+> LEO is a small community battery at the transformer, one on each phase, plus a gateway that plans and runs it every
+> day. Here's what it does, from three seats: the operator who runs LEO, BESCOM, and a household.
+
+---
+
+## 2. Peak day without and with LEO (0:35 – 1:20)
+
+**Screen:** Operator → Map, scenario **Peak day, 27 Apr**, switch to **Without LEO**. Scrub the timeline to **18:45**.
+The Y phase turns red: **112%** of its rating. Scrub slowly through 18:00–20:00 so it stays red.
+
+**Narration:**
+> This is 27 April, the hottest, busiest day of the year, recorded without LEO. At a quarter to seven the busiest phase
+> is at 112% of its rating, and it stays over the rating for about two hours.
+
+**Screen:** Switch to **With LEO**, same moment, 18:45. The phase is green at **68%** or below. Scrub through the evening:
+it never goes red.
+
+**Narration:**
+> Same day, same homes, same weather, now with LEO. The battery charged earlier in the day and gives it back
+> in the evening. The transformer never goes above 68%. It's not just under the rating; it has headroom to spare.
+
+---
+
+## 3. How LEO planned it (1:20 – 1:55)
+
+**Screen:** Operator → Plan for the peak day. Point to: the forecast curve against the rating line, the "peak day" flag,
+the charge and discharge schedule, "charging held below 90% of the rating", the approval.
+
+**Narration:**
+> None of this is a reaction at the last minute. The evening before, LEO forecast tomorrow's load for each phase. It saw
+> a peak day coming, so it planned to keep the battery for the evening peak and hold its own charging below 90% of the
+> rating, so charging never overloads the transformer either. The operator reviews the plan and approves it. On the day,
+> the gateway runs it and corrects it every 15 minutes against what the meters actually see.
+
+---
+
+## 4. Households help, and are paid for it (1:55 – 2:30)
+
+**Screen:** Phone → **Offers** tab: the smart-plug shift (pump, washer, EV moved to the midday solar slot) and the
+evening DR offer. Then Operator → **DR**: the offer window 17:00–19:00 and the homes that took part.
+
+**Narration:**
+> Households are part of it too. Homes with a smart plug let LEO move their water pump, washing machine or EV charging to
+> midday, when the neighbourhood's own solar is plentiful. For the evening, LEO sends an offer: use a little less
+> between five and seven and get paid for it. It all happens in the app, in Kannada or English, and opting in or out is
+> one tap.
+
+---
+
+## 5. BESCOM announces a power cut (2:30 – 3:00)
+
+**Screen:** Switch to the **DISCOM** console → **Actions** → planned cuts. Show the notice posted at **14:00** for
+**19:40–21:10**. Then Operator → **Live**: the gateway has acknowledged it, and the mode changes to **Pre-outage**.
+
+**Narration:**
+> Now a different evening. The same day, but BESCOM is short of power, and at two in the afternoon it announces a load-
+> shedding cut from 7:40 to 9:10 in the evening. LEO picks the notice up straight away. It stops spending the battery and
+> charges it full, so it's ready for the cut.
+
+**Screen:** Phone → **Alerts**: the SMS/app alert about the cut, in Kannada.
+
+**Narration:**
+> Every home gets a message telling them the time of the cut, to charge their phones, and that LEO will keep essential
+> power on.
+
+---
+
+## 6. During the cut: the battery runs the neighbourhood (3:00 – 3:55)
+
+**Screen:** Scrub to **19:40** and show three things together. Split the screen if possible; otherwise cut quickly between them.
+- Operator → **Live** outage card: grid lost, **6 critical premises on backup**, **174 homes on essential supply**,
+  limit **150 W per home**, home-hours counting up.
+- DISCOM → **Reliability**: the "Homes on essential supply" tile.
+- Phone: "Essential power from LEO: lights, fans, phones (max 150 W)".
+
+**Narration:**
+> At 7:40 the grid goes. Within seconds, LEO disconnects the neighbourhood from the grid and runs it from the batteries.
+> The six critical premises (the clinic, the water pump, shops that need their fridges) get full backup first.
+> Then every other home, all 174 of them, gets essential power: the smart meter holds each home to 150 watts. That's
+> enough for lights, a fan and phone charging. Nobody sits in the dark for the 90-minute cut.
+
+**Screen:** Scrub to **21:10**: grid return, island ends, homes restored in stages.
+
+**Narration:**
+> At 9:10 the grid is back. LEO reconnects to it and brings the load back in stages, so the transformer doesn't get
+> hit all at once.
+
+---
+
+## 7. Safety: BESCOM stays in control (3:55 – 4:20)
+
+**Screen:** DISCOM → **Reliability** → **Line clearance**. Take a clearance live (reference, lineman's name, reason).
+LEO's confirmation appears: islanding **blocked**. Then return the clearance.
+
+**Narration:**
+> Running the neighbourhood from a battery must never put a lineman at risk. So when BESCOM's crew is working on the
+> network, BESCOM takes a line clearance here. LEO confirms it, and while it's held, LEO will not power the lines.
+> Critical premises still get their own backup, but nothing goes onto the network. Return the clearance and islanding is
+> allowed again.
+
+*(Return the clearance before you stop recording. Locally it is real.)*
+
+---
+
+## 8. Next morning: everyone is settled (4:20 – 4:50)
+
+**Screen:** Operator → **Settlement** for the peak day: solar homes paid, DR payments, backup fees. Then Phone → **Wallet**:
+a solar home's payment for the solar it stored in the battery, plus a DR payment.
+
+**Narration:**
+> The next morning everything is settled automatically. 45 solar homes are paid two rupees for every unit of their
+> solar the battery stored. Homes that cut their evening use get their DR payment. The critical premises pay a small
+> fee for the backup they used. Every household sees it in their wallet.
+
+---
+
+## 9. Close (4:50 – 5:00)
+
+**Screen:** Back to Operator → Map, With LEO, the green evening.
+
+**Narration:**
+> One overloaded transformer, kept within its rating every evening. Homes powered through a cut. Everyone paid. That's
+> LEO.
+
+---
+
+### Before recording
+- Start the web consoles (`cd web && npm run dev`) and the Expo app; turn **Follow** on in the app.
+- Do one dry run: check each screen shows the numbers above (112%, 68%, 174 homes, 150 W). If a screen shows something
+  different, trust the screen and change the line.
+- After recording, return the line clearance.
