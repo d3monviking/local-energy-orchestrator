@@ -2,7 +2,7 @@ import Link from "next/link";
 import { getSession, ROLE_HOME, type Role } from "@/lib/auth";
 import { logout } from "@/app/login/actions";
 
-/** The three ways in. Each link opens the console; sign-in happens on the way if needed. */
+/** The two ways in (households use the Android app). Each link opens the console; sign-in happens on the way if needed. */
 const SURFACES: { role: Role; title: string; who: string; shows: string[] }[] = [
   {
     role: "operator",
@@ -16,13 +16,10 @@ const SURFACES: { role: Role; title: string; who: string; shows: string[] }[] = 
     who: "For BESCOM's engineers.",
     shows: ["Transformer loading with and without LEO", "Actions LEO could not take itself", "Outages and critical premises", "Verified flexibility and the economics"],
   },
-  {
-    role: "household",
-    title: "Household view",
-    who: "For the homes on the transformer. The full experience is the Android app.",
-    shows: ["Tonight's busy hours on your street", "Offers and earnings", "Your usage", "Power cuts and backup"],
-  },
 ];
+
+/** The Android app (APK) download link, set on the deployed site. */
+const APK_URL = process.env.NEXT_PUBLIC_APK_URL;
 
 export default async function Home() {
   const session = await getSession();
@@ -55,7 +52,7 @@ export default async function Home() {
         {session && (
           <Link href={ROLE_HOME[session.role]}
             className="mt-8 inline-flex h-11 items-center rounded-md bg-[var(--leo-accent)] px-5 font-semibold text-[var(--leo-on-accent)] transition-[filter] duration-150 hover:brightness-110">
-            Continue to your {session.role === "household" ? "household view" : session.role === "discom" ? "DISCOM dashboard" : "operator console"}
+            Continue to your {session.role === "discom" ? "DISCOM dashboard" : "operator console"}
           </Link>
         )}
       </section>
@@ -80,6 +77,10 @@ export default async function Home() {
             </li>
           ))}
         </ul>
+        <p className="mt-4 text-sm text-[var(--leo-text-dim)]">
+          Households use the LEO Android app: tonight&apos;s busy hours, offers and earnings, usage, and power cuts with backup.
+          {APK_URL && <> <a href={APK_URL} className="font-medium text-[var(--leo-accent)] underline-offset-4 hover:underline">Download the app</a></>}
+        </p>
       </section>
 
       <footer className="mt-auto pt-16 text-xs leading-relaxed text-[var(--leo-text-dim)]">

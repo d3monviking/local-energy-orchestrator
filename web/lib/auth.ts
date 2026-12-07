@@ -11,7 +11,7 @@
 
 import { cookies } from "next/headers";
 
-export type Role = "operator" | "discom" | "household";
+export type Role = "operator" | "discom";   // households use the Android app
 
 export type Session = {
   role: Role;
@@ -25,11 +25,6 @@ const COOKIE_NAME = "leo_session";
 const STUB_USERS: Record<string, { password: string; session: Session }> = {
   operator: { password: "operator", session: { role: "operator", name: "Operator" } },
   discom: { password: "discom", session: { role: "discom", name: "DISCOM" } },
-  // HH-103: a real household from the recorded 'normal' run that accepted
-  // a flat Rs 25 DR offer (offers are rupees per event now, chosen by the
-  // bandit) and earned it. The DR event targets the phase with the largest
-  // forecast residual above the transformer rating - phase Y on the peak day.
-  household: { password: "household", session: { role: "household", name: "HH-103" } },
 };
 
 export function checkCredentials(username: string, password: string): Session | null {
@@ -44,7 +39,8 @@ export async function getSession(): Promise<Session | null> {
   const raw = store.get(COOKIE_NAME)?.value;
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as Session;
+    const s = JSON.parse(raw) as Session;
+    return s.role in ROLE_HOME ? s : null;   // e.g. an old household session from before the web view was removed
   } catch {
     return null;
   }
@@ -59,7 +55,7 @@ export function sessionCookieName(): string {
 }
 
 /** Where each role lands after signing in. */
-export const ROLE_HOME: Record<Role, string> = { operator: "/operator", discom: "/discom", household: "/citizen" };
+export const ROLE_HOME: Record<Role, string> = { operator: "/operator", discom: "/discom" };
 
 /** After sign-in: back to the page that sent you here if your role may open it, else your own console. */
 export function landingFor(session: Session, next: string): string {
@@ -70,6 +66,5 @@ export function landingFor(session: Session, next: string): string {
 export function roleForRoute(pathname: string): Role | null {
   if (pathname.startsWith("/operator")) return "operator";
   if (pathname.startsWith("/discom")) return "discom";
-  if (pathname.startsWith("/citizen")) return "household";
   return null;
 }
