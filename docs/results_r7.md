@@ -7,7 +7,38 @@ parallel above 100 kVA. Configs: `r7_final` (final design + charge cap), `_isl` 
 (night headroom), `_s05` / `_s15` (0.5x / 1.5x battery). Report: `eval/reports/r7_report.py` (settings as
 final_summary: 10-yr battery, DFPO Rs 2,000/kW-yr, KERC benefit escalation 5%/yr, contract indexation 0%).
 
-## Headline (DT at ~100% of rating with no LEO)
+## Final design (live, 2026-12-08): `r7_fix` = charging held to 90% of rating + night top-up; `r7_fix_isl` + islanding
+
+The cap at the rating (`r7_final`) still overloaded stressed DTs: their worst loading is summer afternoons, when LEO
+charges and the real load runs above the forecast. Holding charging to 90% and charging at night what midday can't
+take fixes it, for ~0.2 IRR points on an ordinary DT. Technician cost folded into maintenance (owner): O&M = 2.0%
+maintenance + 0.5% insurance of capex/yr. Worlds at ~140% (230 / 544 homes) added. All figures over a year.
+
+| DT | Homes | Worst 15 min of year, no LEO -> LEO | Evening peak kW | Overload kVAh/yr | Operator IRR @max fee | BESCOM keeps @12% (fee) | + islanding: IRR / keeps |
+|---|---|---|---|---|---|---|---|
+| Rural 63 kVA | 135 | 102 -> 91% | 55 -> 50 | ~0 | 14.9% | Rs 1.68 L (Rs 7.80) | not run |
+| Rural 63 kVA, 1.5x battery | 135 | 102 -> 98% | 55 -> 48 | ~0 | **17.8%** | **Rs 4.25 L** (Rs 6.57) | 15.2% / 2.41 L |
+| Rural 63 kVA, overloaded | 132 | 129 -> 109% | 54 -> 47 | 1,820 -> 104 (-94%) | 10.7% (1.5x: 12.7%) | -0.70 L (1.5x: 0.50 L) | 7.3% / -2.67 L |
+| **Peri 100 kVA** | 150 | 93 -> 93% | 78 -> 66 | 0 | **18.2%** | **Rs 4.76 L** (Rs 6.18) | 15.4% / 2.68 L |
+| **Peri 100 kVA, overloaded (demo DT)** | 180 | 116 -> 112% | 93 -> 78 | 331 -> 107 (-68%) | **16.4%** | **Rs 3.31 L** (Rs 6.52) | 13.4% / 1.10 L |
+| Peri 100 kVA, 148% | 230 | 148 -> 135% | 120 -> 99 | 11,162 -> 6,753 (-40%) | 5.8% | -4.29 L | 2.2% / -6.87 L |
+| **Urban 250 kVA** | 309 | 97 -> 95% | 205 -> 156 | 0 | **18.1%** | **Rs 12.04 L** (Rs 6.45) | 16.3% / 8.69 L |
+| **Urban 250 kVA, overloaded** | 396 | 117 -> 115% | 254 -> 194 | 1,362 -> 794 (-42%) | **15.7%** | **Rs 7.19 L** (Rs 6.47) | 13.5% / 2.97 L |
+| Urban 250 kVA, 157% | 544 | 157 -> 164% | 355 -> 255 | 58,180 -> 44,050 (-24%) | 8.5% | -6.38 L | 5.7% / -11.60 L |
+| Rural 25 kVA | 40 | | | | negative everywhere | | |
+
+- LEO pays on ordinary DTs and on overloaded ones up to ~120% (operator 16-18%, BESCOM Rs 3-12 L); above ~140% the
+  DT needs augmentation, LEO alone does not pay.
+- The year's single worst 15 minutes on a ~120% DT is a hot April afternoon, before the evening window; LEO fixes the
+  evening (the year's peak-demand day 27 Apr on the demo DT: 112% -> 68%) and cuts overload by two-thirds.
+- Urban 157%: LEO raises the year's worst moment 157 -> 164% (likely night top-up on a DT overloaded at night;
+  not investigated). Out of scope: that DT needs augmentation.
+- Islanding: ~2-3 IRR points and Rs 2-4 L of BESCOM's share, for hours without power ~73.5 -> ~61 per home per year.
+  An option for BESCOM, not the base case. Rural: use the 1.5x battery.
+- Not run with the fix: rural 25 kVA, urban 250 heavier homes; the savings-ledger table below is from `r7_final`
+  (charge cap at the rating, technician cost included), within ~0.2 IRR points of the fix on ordinary DTs.
+
+## Earlier headline (`r7_final`, cap at the rating, technician cost included)
 
 | DT | Homes | Battery/phase | Operator IRR @max fee | BESCOM keeps (operator 12%) | + islanding: IRR / keeps | Essential supply h/home (of ~73.5) |
 |---|---|---|---|---|---|---|
@@ -55,6 +86,8 @@ savings escalating 5%/yr (KERC) against a flat fee. With the fee indexed at 5% i
    (DG connectivity regs 2013/2019, reg. 11(6)) forbids; it needs a BESCOM pilot / microgrid agreement and the
    line-clear lockout (built: `POST /api/discom/line-clear`).
 
-## Still running
-peri 100 kVA at 25% solar (the demo world), rural 63 at 80/120%, peri 100 at 80/120%, urban 250 at 80%, urban 250
-heavier homes, rural 25 at 80%. Full output: `eval/logs/r7_report.txt` once all are in.
+## Demo recording (2026-12-08): the overloaded peri 100 kVA DT, 180 homes, 25% solar, final design
+Worst phase, % of rating: peak day 27 Apr 112% (over 3.25 h) -> 68%; price day 82 -> 46% evening; night-charging day
+82 -> 43%; sunny day evening 81 -> 42% (midday reverse flow 121 -> 105%: still over). Announced cut: 6 critical
+premises + 174 homes at 150 W for the whole 90 min. Unplanned fault at 19:40 after the peak: critical premises on;
+essential power R 108 W, Y 16 W, B none. Energy audit 11.6%.
