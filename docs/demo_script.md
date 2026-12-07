@@ -112,26 +112,22 @@ and the header shows **LEO mode Pre-outage**.
 
 ---
 
-## 7. Safety and losses: BESCOM stays in control (3:55 – 4:30)
+## 7. The household app (3:55 – 4:30)
 
-**Screen:** DISCOM → **Reliability** → **Line clearance**. Take a clearance live (reference, lineman's name, reason).
-LEO's confirmation appears: islanding **blocked**. Then return the clearance.
-
-**Narration:**
-> Running the neighbourhood from a battery must never put a lineman at risk. So when BESCOM's crew is working on the
-> network, BESCOM takes a line clearance here. LEO confirms it, and while it's held, LEO will not power the lines.
-> Critical premises still get their own backup, but nothing goes onto the network. Return the clearance and islanding is
-> allowed again.
-
-**Screen:** DISCOM → **Actions**, peak day. Show the card **"Energy unaccounted for at the transformer"** with its action
-**"Inspect for losses or theft"**.
+**Screen:** Phone only, full screen. Pick a **solar home** in the household picker, Follow on, peak day. Move through quickly:
+- **Home**: power status for the home's phase and **Tonight's forecast** for its transformer.
+- **Offers**: the smart-plug schedule (what runs at midday) and the evening offer, with accept / opt out.
+- **Usage**: the home's smart-meter use, labelled as arriving a day late.
+- **Community**: the neighbourhood's battery and what it paid out.
+- Switch the language to **ಕನ್ನಡ** for a second, then back.
+- **Profile** (top of Home) → **Data and consent**: one switch per use of the home's data.
 
 **Narration:**
-> LEO also gives BESCOM eyes below the feeder. Its sensors measure every unit that goes into the neighbourhood, and
-> LEO checks that against what BESCOM billed. Here, more is going in than is being billed, so BESCOM gets a card telling
-> it which phase to inspect for losses or theft.
-
-*(Return the clearance before you stop recording. Locally it is real.)*
+> This is LEO from a household's side. The app shows whether power is on, and the forecast for tonight on their transformer.
+> Offers are where they say yes or no: the smart plug's midday schedule, and the evening request to use a little less.
+> Usage comes from their smart meter, a day late, and says so. Community shows what the shared battery did for the
+> neighbourhood. It's in Kannada and English, every use of their data has its own consent switch, and homes without a
+> smartphone get the same thing by SMS. Households pay nothing, and their electricity bill is never affected.
 
 ---
 
@@ -164,4 +160,4 @@ a solar home's payment for the solar it stored in the battery, plus a DR payment
 - Start the web consoles (`cd web && npm run dev`) and the Expo app; turn **Follow** on in the app.
 - Do one dry run: check each screen shows the numbers above (112%, 68%, 174 homes, 150 W). If a screen shows something
   different, trust the screen and change the line.
-- After recording, return the line clearance.
+- In the app, pick the solar home before recording, so section 7 opens on it.

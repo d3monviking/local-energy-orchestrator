@@ -4,14 +4,18 @@ stateDiagram-v2
     Normal --> PreOutage: C7 — DISCOM load-shedding notice
     PreOutage --> Normal: C7 — notice withdrawn
     PreOutage --> Backup: C9 — grid lost at the cut
-    Normal --> Backup: C9 — unplanned fault (all sensors dark)
+    Normal --> Backup: C9 — unplanned fault (sensors dark + inverter grid signal)
     Backup --> Restoration: C9 — grid returns
     Restoration --> Normal: C9 → C7 — staggered re-transfer complete
     Normal: Normal (C7)
-    Normal: shave evening peak, charge midday, DR on stress days
+    Normal: follow the approved plan
+    Normal: charge in the cheapest hours (held below 90% of rating)
+    Normal: discharge over the evening peak
     PreOutage: Pre-outage (C7)
     PreOutage: reserve = backup need ×1.5, keep shaving with the rest
     Backup: Backup (C9)
-    Backup: inverters islanded on the backup circuit only, premises by priority
+    Backup: critical premises on the backup circuit, by priority
+    Backup: smart-metered DTs: LV network islanded, every home held to 150 W
+    Backup: blocked while BESCOM holds a line clearance
     Restoration: Restoration (C9)
     Restoration: batched re-transfer to avoid cold-load pickup

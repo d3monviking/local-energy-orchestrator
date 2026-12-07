@@ -20,8 +20,16 @@ await sleep(4000);
 const footer = `<div style="font-family:Arial;font-size:7.5pt;color:#6e7781;width:100%;padding:0 16mm;display:flex;justify-content:space-between">
 <span>LEO — Local Energy Orchestrator · Yuva Yodha Energy Tech Hackathon</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>`;
 const pdf = await send("Page.printToPDF", { printBackground: true, preferCSSPageSize: true, displayHeaderFooter: true,
-  headerTemplate: "<div></div>", footerTemplate: footer, marginBottom: 0.7, marginTop: 0.6 });
-if (!pdf.data) { console.log("print failed", JSON.stringify(pdf).slice(0, 300)); process.exit(1); }
-writeFileSync(join(here, "LEO_Detailed_Documentation.pdf"), Buffer.from(pdf.data, "base64"));
+  headerTemplate: "<div></div>", footerTemplate: footer, marginBottom: 0.7, marginTop: 0.6, transferMode: "ReturnAsStream" });
+if (!pdf.stream) { console.log("print failed", JSON.stringify(pdf).slice(0, 300)); process.exit(1); }
+// read the PDF in chunks: one multi-MB websocket message can stall
+const parts = [];
+for (;;) {
+  const r = await send("IO.read", { handle: pdf.stream, size: 1 << 20 });
+  parts.push(Buffer.from(r.data, r.base64Encoded ? "base64" : "utf8"));
+  if (r.eof) break;
+}
+await send("IO.close", { handle: pdf.stream });
+writeFileSync(join(here, "LEO_Detailed_Documentation.pdf"), Buffer.concat(parts));
 console.log("written LEO_Detailed_Documentation.pdf");
 ws.close(); chrome.kill(); process.exit(0);

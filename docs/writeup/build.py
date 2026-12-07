@@ -1,12 +1,11 @@
 """Build the LEO submission document (HTML, then PDF via print.mjs).
 
-Every number is read from eval/results/econ_year.json (the year-sampled
-simulation priced by economics.yaml), so the document cannot drift from
-the results. Run from the repo root:
+Numbers are the final design (round 7) as published in README.md and
+docs/results_r7.md; content.py carries them, refs.py the citations. Run from
+the repo root (Node 20 needs --experimental-websocket for print.mjs):
 
-    python docs/writeup/build.py && node docs/writeup/print.mjs
+    python docs/writeup/build.py && node --experimental-websocket docs/writeup/print.mjs
 """
-import json
 import re
 import shutil
 from pathlib import Path
@@ -16,7 +15,6 @@ from content import sections
 
 HERE = Path(__file__).resolve().parent
 LEO = HERE.parents[1]
-ECON = json.load(open(LEO / "eval" / "results" / "econ_year.json"))
 YAML_TEXT = (LEO / "economics.yaml").read_text()
 
 order: list[str] = []
@@ -130,7 +128,7 @@ tr { page-break-inside: avoid; }
 th { background: #eef4fb; text-align: left; padding: 3pt 4pt; border-bottom: 1.2px solid #8c959f; vertical-align: bottom; }
 td { padding: 2.5pt 4pt; border-bottom: 0.5px solid #d0d7de; vertical-align: top; }
 table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; }
-.tcap { font-size: 8.6pt; color: #424a53; margin-top: 6pt; }
+.tcap { break-after: avoid; page-break-after: avoid; font-size: 8.6pt; color: #424a53; margin-top: 6pt; }
 figure { margin: 8pt 0 10pt; text-align: center; page-break-inside: avoid; }
 figure img { max-width: 100%; max-height: 205mm; object-fit: contain; }
 figcaption { font-size: 8.4pt; color: #424a53; margin-top: 3pt; text-align: left; }
@@ -151,6 +149,10 @@ figcaption { font-size: 8.4pt; color: #424a53; margin-top: 3pt; text-align: left
 .refs { font-size: 8.2pt; }
 .refs li { margin-bottom: 3pt; word-break: break-word; }
 .small { font-size: 8.6pt; color: #57606a; }
+.pair { display: flex; gap: 10pt; align-items: flex-start; page-break-inside: avoid; }
+.pair figure:first-child { flex: 0 0 36%; }
+.pair figure:last-child { flex: 1; }
+.pair figure img { max-height: 150mm; }
 code { font-size: 8.6pt; background: #f6f8fa; padding: 0 2pt; }
 """
 
@@ -158,7 +160,7 @@ code { font-size: 8.6pt; background: #f6f8fa; padding: 0 2pt; }
 def main():
     shutil.rmtree(FIGURES, ignore_errors=True)
     FIGURES.mkdir()
-    ctx = dict(cite=cite, lakh=lakh, n=n, pct=pct, fig=fig, table=table, E=ECON, assumptions_rows=assumptions_rows)
+    ctx = dict(cite=cite, lakh=lakh, n=n, pct=pct, fig=fig, table=table, assumptions_rows=assumptions_rows)
     secs = sections(ctx)
     toc = "".join(f"<div>{i}. {t}</div>" for i, (t, _) in enumerate(secs[1:], 1))
     body = secs[0][1].replace("{{TOC}}", f"<div class='toc'>{toc}</div>")

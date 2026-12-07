@@ -10,7 +10,7 @@ flowchart TB
     NM["Network model"]
     PLAN["Battery + DR plan"]
     OPS["Operator approval"]
-    LIVE["Live correction"]
+    LIVE["Follow the plan<br/>(bounded live adjustment)"]
     SET["Settlement + rewards"]
     DSC["DISCOM"]
 
@@ -19,7 +19,7 @@ flowchart TB
     MDM -- "T+8 to 24 h" --> SET
     FC -- "D-1 19:30" --> NM
     NM -- "violations, safe limits" --> PLAN
-    IEX -- "price curve" --> PLAN
+    IEX -- "hourly price curve (price-aware plan)" --> PLAN
     PLAN -- "draft, D-1" --> OPS
     OPS -- "approved D-1 23:30;<br/>DR offers sent" --> LIVE
     SEN -- "every minute;<br/>power-fail instant" --> LIVE
