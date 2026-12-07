@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import PhaseChip from "@/components/operator/PhaseChip";
 import { fmtTime, ms, type Forecast, type PredictedEvent, type RunMeta } from "@/components/operator/types";
+import { READ_ONLY } from "@/lib/readOnly";
 
 const CLOUD_API_URL = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:8030";
 const PHASES = ["R", "Y", "B"] as const;
@@ -440,6 +441,18 @@ export default function PlanReview() {
     setBusy(true);
     setNotice("");
     try {
+      if (READ_ONLY) {
+        // The deployed demo keeps the recordings unchanged: the decision lives in this page only, and a refresh resets it.
+        // Mirrors the API: a recorded day is approved at its own 23:30 IST slot on D-1.
+        const by = "operator-1";
+        const stamp = action === "approve" && meta ? new Date(new Date(meta.sim_start).getTime() - 6 * 3600_000).toISOString() : null;
+        setPlan((ps) => ps && ps.map((ph) => ({ ...ph, approved_at: stamp ?? (action === "approve" ? ph.approved_at : null), approved_by: action === "approve" ? by : null })));
+        setStatus(action === "approve" ? "approved" : action === "reject" ? "rejected" : "pending");
+        setDecisions((ds) => [...(ds.length ? ds : history), {
+          decision: action === "approve" ? "approved" : action === "reject" ? "rejected" : "withdrawn",
+          by, reason: action === "reject" ? reason : null, at: new Date().toISOString(),
+        }]);
+      } else {
       const r = await fetch(`${CLOUD_API_URL}/api/plan/${run}/${action}`, {
         method: "POST",
         ...(action === "reject" ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason }) } : {}),
@@ -450,6 +463,7 @@ export default function PlanReview() {
       setControls(p.controls ?? null);
       setStatus(p.status);
       setDecisions(p.decisions ?? []);
+      }
       setNotice(
         action === "approve" ? "Plan approved. The batteries will follow it and the DR messages go out now."
           : action === "reject" ? "Plan rejected. Nothing will be sent to the batteries or to households."

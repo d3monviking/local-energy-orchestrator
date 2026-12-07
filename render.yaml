@@ -1,0 +1,18 @@
+# Render blueprint: the LEO cloud API on a free web service.
+# The database is on Neon (Render's free Postgres expires after 30 days);
+# paste its connection string as DATABASE_URL when Render asks.
+services:
+  - type: web
+    name: leo-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./cloud/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/runs
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: LEO_TIME
+        value: system
