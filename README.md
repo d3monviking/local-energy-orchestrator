@@ -175,9 +175,13 @@ Every LEO decision in a recorded run is made by the running edge gateway (`gatew
 |---|---|
 | **Peak day, 27 Apr** — with and without LEO | An overloaded transformer (100 kVA, 180 homes) on the year's highest-demand day: without LEO its busiest phase reaches 112% of its rating and is over it for two hours in the evening; with LEO it never goes above 68%. Forecast, plan (a forecast peak day, so plain peak shave, charging held below 90% of the rating), smart-plug shift to midday, DR offers, settlement next morning |
 | **Announced load shedding** | DISCOM notice at 14:00 → Pre-outage (batteries charged up, every home texted) → cut 19:40–21:10 → backup for 6 critical premises, and the batteries run the LV network: the other 174 homes held to 150 W each by their smart meters for the whole cut (blocked while BESCOM holds a line clearance) → staggered restoration |
+| **Unplanned outage** | Upstream fault at 19:40 with no warning: detection from sensors, backup for the 6 critical premises from the charge left after the evening peak; what remains is shared as essential power (about 100 W per home on one phase, under 20 W on another, none on the third) |
+| **Sunny surplus day, 11 Feb** — with and without LEO | The year's biggest rooftop export: batteries store it at midday (solar homes paid Rs 2/kWh) and give it back in the evening. The reverse flow through the DT at midday falls from 121% of the rating to 105%: still over it on the worst phase |
+| **Ordinary day on IEX prices, 12 Nov** — with and without LEO | The final design's price-aware plan: charge in the cheapest hours, discharge in the dearest; evening 82% -> 46% of rating |
+| **Night-charging day, 13 Jan** — with and without LEO | A winter day whose coming night is cheaper than the next midday: the batteries buy part of their charge at night; evening 82% -> 43% |
 | *history* (not a replay) | The 30 days of busbar CT readings and BESCOM bills before the peak day: input to the energy audit and the phase-imbalance escalation, whose cards appear on the peak day |
 
-The recorded world (`scenario.yaml`) is round 7's overloaded peri-urban DT (`eval/scenarios_r7/r7_peri100_L120`: 100 kVA, 180 homes, hidden load at BESCOM's 12.79% loss ceiling) with 25% rooftop solar, so the recording can show solar payments. Only the peak day, its no-LEO baseline, the announced cut and the CT history are recorded for it; the earlier 150-home recording of every scenario (unplanned outage, sunny, price and night-charging days) is kept as a database dump, not in the repo. The earlier, uncalibrated demo world is `scenario_demo_v1.yaml`.
+The recorded world (`scenario.yaml`) is round 7's overloaded peri-urban DT (`eval/scenarios_r7/r7_peri100_L120`: 100 kVA, 180 homes, hidden load at BESCOM's 12.79% loss ceiling) with 25% rooftop solar, so the recording can show solar payments. Every scenario below is recorded on it. The earlier, uncalibrated demo world is `scenario_demo_v1.yaml`.
 
 ### Operator console (`/operator`)
 
@@ -398,7 +402,7 @@ pip install -r requirements.txt
 
 export POSTGRES_PORT=5433
 python -m world.build                         # neighbourhood, households, sensors, batteries → Postgres
-python -m sim.loop --no-outage --no-surplus --no-price-day --no-night-charge   # the demo's days: peak day + baseline, announced cut, CT history (needs the stack up); plain `sim.loop` records every scenario
+python -m sim.loop                            # records every scenario (peak day, outages, sunny, price, night charging) and the CT history (needs the stack up)
 # python -m sim.loop --offline                # also records "offline": the peak day with the gateway's cloud link cut mid-peak
 python -m cloud.settlement.run_settlement     # next-morning settlement for the peak day
 python -m cloud.recommendations               # DISCOM recommendations

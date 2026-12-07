@@ -5,7 +5,7 @@ import PhaseChip from "@/components/operator/PhaseChip";
 import RunSelect, { LoadState, getJSON, useRunParam } from "@/components/operator/RunSelect";
 import { fmtTime } from "@/components/operator/types";
 
-const RUNS = ["normal", "load_shedding"]   // the recorded demo days (overloaded DT, 2026-12-08); the 150-home recording had more
+const RUNS = ["normal", "load_shedding", "outage", "surplus", "price_day", "night_charge"];
 
 type DrOffer = {
   household_id: string; level: number; predicted_kwh: number; sent_at: string | null;

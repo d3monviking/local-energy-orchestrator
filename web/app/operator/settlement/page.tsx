@@ -6,7 +6,7 @@ import { formatRupees } from "@/lib/format";
 
 const wholeRupees = (rs: number) => `₹${Math.round(rs).toLocaleString("en-IN")}`;
 
-const RUNS = ["normal", "load_shedding"]   // the recorded demo days (overloaded DT, 2026-12-08); the 150-home recording had more
+const RUNS = ["normal", "load_shedding", "outage", "surplus", "price_day", "night_charge"];
 
 type LedgerRow = {
   household_id: string; date: string; entry_type: string; deficit_kwh: number | null;
