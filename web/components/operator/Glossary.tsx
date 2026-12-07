@@ -6,11 +6,11 @@ import { useEffect, useRef } from "react";
 
 const RUN_TEXT: Record<string, string> = {
   normal:
-    "The year's peak-demand day (27 Apr) with LEO running: forecast the evening before; a forecast peak day, so the battery plainly shaves the evening peak instead of following prices, and its charging still never pushes a phase over its rating; plan approved; smart plugs move pumps, washers and EVs to a midday solar slot; SMS offers for any evening load still above the rating; live correction on the day; and whatever LEO can't fix sent to the DISCOM.",
+    "The year's peak-demand day (27 Apr) on an overloaded transformer (100 kVA, 180 homes) with LEO running: without LEO its busiest phase reaches 112% of its rating and stays over it for two hours in the evening; with LEO it never goes above 68%. Forecast the evening before; a forecast peak day, so the battery plainly shaves the evening peak instead of following prices, and its charging is held below 90% of the rating; plan approved; smart plugs move pumps, washers and EVs to a midday solar slot; SMS offers for any evening load still above the rating; live correction on the day; and whatever LEO can't fix sent to the DISCOM.",
   baseline:
     "The exact same day and households with LEO switched off — no battery, no DR. Compare it with 'with LEO' to see what LEO actually changed.",
   load_shedding:
-    "Same peak day, but at 14:00 IST the DISCOM publishes a load-shedding schedule (it's short of power) for 19:40–21:10. Because it's announced, LEO can prepare: it enters Pre-outage mode, stops spending battery and charges it up, and texts every household to charge phones and inverters. When the cut comes, the six registered critical premises get backup from well-charged batteries.",
+    "Same peak day, but at 14:00 IST the DISCOM publishes a load-shedding schedule (it's short of power) for 19:40–21:10. Because it's announced, LEO can prepare: it enters Pre-outage mode, stops spending battery and charges it up, and texts every household to charge phones and inverters. When the cut comes, the six registered critical premises get backup from well-charged batteries, and the batteries run the neighbourhood's own wires: every other home (174 of them) gets essential power for the whole cut, its smart meter holding it to 150 W (lights, fans, phone charging). If BESCOM's linemen have a line clearance on the network, LEO does not do this.",
   outage:
     "Same peak day, but at 19:40 IST an upstream fault cuts power with no warning — nothing could have predicted it. LEO detects it from its sensors, switches to backup, and powers the six registered critical premises from whatever charge the batteries happen to have left after the evening peak.",
   surplus:

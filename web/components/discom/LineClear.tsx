@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ist } from "@/components/discom/bits";
+import { READ_ONLY } from "@/lib/readOnly";
 
 const API = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:8030";
 type Clearance = {
@@ -19,6 +20,8 @@ export default function LineClear() {
   const [rows, setRows] = useState<Clearance[]>([]);
   const [form, setForm] = useState({ ref: "", by: "", reason: "", at: "" });
   const [msg, setMsg] = useState<string | null>(null);
+  // READ_ONLY (the deployed demo): clearances taken or returned here stay in this page; no gateway is attached.
+  const [local, setLocal] = useState<Clearance[]>([]);
   const load = useCallback(async () => {
     try {
       const r = await fetch(`${API}/api/discom/line-clear`);
@@ -30,6 +33,13 @@ export default function LineClear() {
   const toIso = (local: string) => (local ? new Date(`${local}:00+05:30`).toISOString() : undefined);
   const take = async () => {
     setMsg(null);
+    if (READ_ONLY) {
+      const at = toIso(form.at) ?? new Date().toISOString();
+      setLocal((l) => [{ id: -(l.length + 1), ref: form.ref, requested_by: form.by || null, reason: form.reason, requested_at: at,
+        released_at: null, active: true, islanding: "blocking (waiting for the gateway)", gateway: { acked_at: null, release_acked_at: null } }, ...l]);
+      setForm({ ref: "", by: "", reason: "", at: "" });
+      return;
+    }
     const r = await fetch(`${API}/api/discom/line-clear`, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ ref: form.ref, requested_by: form.by || null, reason: form.reason, requested_at: toIso(form.at) }),
@@ -38,6 +48,11 @@ export default function LineClear() {
     else setMsg((await r.json().catch(() => ({ detail: r.statusText }))).detail?.toString() ?? "could not be saved");
   };
   const release = async (id: number) => {
+    if (READ_ONLY || id < 0) {
+      const at = toIso(form.at) ?? new Date().toISOString();
+      setLocal((l) => l.map((r) => (r.id === id ? { ...r, released_at: at, active: false, islanding: "allowing (waiting for the gateway)" } : r)));
+      return;
+    }
     const r = await fetch(`${API}/api/discom/line-clear/${id}/release`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ released_at: toIso(form.at) ?? null }),
     });
@@ -47,7 +62,8 @@ export default function LineClear() {
 
   const input = "mt-1.5 block h-9 w-full rounded-md border border-[var(--leo-border)] bg-[var(--leo-bg)] px-2.5 text-sm placeholder:text-[var(--leo-text-dim)]";
   const label = "block text-sm font-medium";
-  const active = rows.find((r) => r.active);
+  const all = [...local, ...rows];
+  const active = all.find((r) => r.active);
   return (
     <div>
       <p className="mb-3 text-sm" style={{ color: active ? "var(--leo-warn)" : "var(--leo-text-dim)" }}>
@@ -67,7 +83,8 @@ export default function LineClear() {
       </div>
       {msg && <p className="mt-2 text-xs text-[var(--leo-bad)]">{msg}</p>}
       <ul className="mt-4 space-y-2">
-        {rows.map((r) => (
+        {READ_ONLY && <li className="text-xs text-[var(--leo-text-dim)]">Read-only demo: a clearance taken here stays in this page, and no gateway is attached to confirm it.</li>}
+        {all.map((r) => (
           <li key={r.id} className="border-t border-[var(--leo-border)] pt-2 text-sm">
             <span className="font-medium">{r.ref || `Clearance #${r.id}`}</span>
             <span className="text-[var(--leo-text-dim)]"> · taken {ist(r.requested_at)} IST{r.requested_by && ` by ${r.requested_by}`}{r.reason && ` · ${r.reason}`}</span>
