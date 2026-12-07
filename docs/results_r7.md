@@ -37,7 +37,10 @@ maintenance + 0.5% insurance of capex/yr. Worlds at ~140% (230 / 544 homes) adde
   IRR points and Rs 2-4 L of BESCOM's share; in return homes have essential power (150 W: lights, fans, phones) for
   ~58-63 of their ~73.5 outage hours a year (~80-85%), where without it they have none. Base-case IRR: rural 63 1.5x
   15.2%, peri 100 15.4%, peri 100 overloaded 13.4%, urban 250 16.3%, urban 250 overloaded 13.5% (target 12-14%);
-  BESCOM keeps Rs 2.41 / 2.68 / 1.10 / 8.69 / 2.97 L. Not run: rural 63 overloaded at 1.5x + islanding.
+  BESCOM keeps Rs 2.41 / 2.68 / 1.10 / 8.69 / 2.97 L. Rural 63 overloaded (129%), 1.5x + islanding: 129 -> 109%,
+  overload -96% (1,820 -> 77 kVAh), essential power 60.8 of 73.4 outage h/home; operator 10.2% at BESCOM's break-even
+  fee; BESCOM keeps -1.34 L (operator 12%) / -0.61 L (11%) / +0.11 L (10%): the case for BESCOM accepting a lower
+  return on the DTs that need it most.
 - Not run with the fix: rural 25 kVA, urban 250 heavier homes; the savings-ledger table below is from `r7_final`
   (charge cap at the rating, technician cost included), within ~0.2 IRR points of the fix on ordinary DTs.
 
