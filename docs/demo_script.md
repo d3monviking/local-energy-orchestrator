@@ -45,13 +45,14 @@ it never goes red.
 
 ## 3. How LEO planned it (1:20 – 1:55)
 
-**Screen:** Operator → Plan for the peak day. Point to: the forecast curve against the rating line, the "peak day" flag,
-the charge and discharge schedule, "charging held below 90% of the rating", the approval.
+**Screen:** Operator → Plan for the peak day. Point to: the forecast band against the dashed phase-rating line, the plan's
+summary sentence (a forecast peak day, so plain peak shave), the battery in/out schedule, the hours above the rating
+before and after the plan, the approval and decision history.
 
 **Narration:**
 > None of this is a reaction at the last minute. The evening before, LEO forecast tomorrow's load for each phase. It saw
-> a peak day coming, so it planned to keep the battery for the evening peak and hold its own charging below 90% of the
-> rating, so charging never overloads the transformer either. The operator reviews the plan and approves it. On the day,
+> a peak day coming, so it planned to keep the battery for the evening peak, and to keep its own charging safely under
+> the rating, so charging never overloads the transformer either. The operator reviews the plan and approves it. On the day,
 > the gateway follows it, and only steps off it, a little and with a logged reason, if the load drifts far from the forecast.
 
 ---
@@ -71,8 +72,10 @@ evening DR offer. Then Operator → **DR**: the offer window 17:00–19:00 and t
 
 ## 5. BESCOM announces a power cut (2:30 – 3:00)
 
-**Screen:** Switch to the **DISCOM** console → **Actions** → planned cuts. Show the notice posted at **14:00** for
-**19:40–21:10**. Then Operator → **Live**: the gateway has acknowledged it, and the mode changes to **Pre-outage**.
+**Screen:** Switch to the **DISCOM** console → **Reliability**, scenario **load shedding**. Show the load-shedding notice posted
+at **14:00** for **19:40–21:10** (and the "Announce a planned cut" form below it). Then Operator → **Map**, same scenario,
+scrub to about **14:15**: the banner reads **"Load shedding announced"** (batteries hold their charge, every home told by SMS)
+and the header shows **LEO mode Pre-outage**.
 
 **Narration:**
 > Now a different evening. The same day, but BESCOM is short of power, and at two in the afternoon it announces a load-
@@ -96,7 +99,7 @@ evening DR offer. Then Operator → **DR**: the offer window 17:00–19:00 and t
 - Phone: "Essential power from LEO: lights, fans, phones (max 150 W)".
 
 **Narration:**
-> At 7:40 the grid goes. Within seconds, LEO disconnects the neighbourhood from the grid and runs it from the batteries.
+> At 7:40 the grid goes. LEO switches the neighbourhood over to the batteries and runs it from them.
 > The six critical premises (the clinic, the water pump, shops that need their fridges) get full backup first.
 > Then every other home, all 174 of them, gets essential power: the smart meter holds each home to 150 watts. That's
 > enough for lights, a fan and phone charging. Nobody sits in the dark for the 90-minute cut.
@@ -109,7 +112,7 @@ evening DR offer. Then Operator → **DR**: the offer window 17:00–19:00 and t
 
 ---
 
-## 7. Safety: BESCOM stays in control (3:55 – 4:20)
+## 7. Safety and losses: BESCOM stays in control (3:55 – 4:30)
 
 **Screen:** DISCOM → **Reliability** → **Line clearance**. Take a clearance live (reference, lineman's name, reason).
 LEO's confirmation appears: islanding **blocked**. Then return the clearance.
@@ -120,11 +123,19 @@ LEO's confirmation appears: islanding **blocked**. Then return the clearance.
 > Critical premises still get their own backup, but nothing goes onto the network. Return the clearance and islanding is
 > allowed again.
 
+**Screen:** DISCOM → **Actions**, peak day. Show the card **"Energy unaccounted for at the transformer"** with its action
+**"Inspect for losses or theft"**.
+
+**Narration:**
+> LEO also gives BESCOM eyes below the feeder. Its sensors measure every unit that goes into the neighbourhood, and
+> LEO checks that against what BESCOM billed. Here, more is going in than is being billed, so BESCOM gets a card telling
+> it which phase to inspect for losses or theft.
+
 *(Return the clearance before you stop recording. Locally it is real.)*
 
 ---
 
-## 8. Next morning: everyone is settled (4:20 – 4:50)
+## 8. Next morning: everyone is settled (4:30 – 4:50)
 
 **Screen:** Operator → **Settlement** for the peak day: solar homes paid, DR payments, backup fees. Then Phone → **Wallet**:
 a solar home's payment for the solar it stored in the battery, plus a DR payment.
@@ -136,11 +147,14 @@ a solar home's payment for the solar it stored in the battery, plus a DR payment
 
 ---
 
-## 9. Close (4:50 – 5:00)
+## 9. Close (4:50 – 5:05)
 
 **Screen:** Back to Operator → Map, With LEO, the green evening.
 
 **Narration:**
+> And all of it runs on the gateway at the transformer: if the internet or the cloud goes down, control carries on and
+> the data catches up later. We tested 17 such failures against the running system.
+>
 > One overloaded transformer, kept within its rating every evening. Homes powered through a cut. Everyone paid. That's
 > LEO.
 
