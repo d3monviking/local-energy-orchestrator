@@ -5,7 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import type { DemoHousehold, Lang, SharedReplay } from './api/types';
-import { defaultApiUrl } from './config';
+import { defaultApiUrl, SHARED_REPLAY } from './config';
 import { translate, translateDynamic, type StringKey } from './i18n';
 
 export type Settings = {
@@ -61,7 +61,9 @@ type AppState = Settings & {
 const Ctx = createContext<AppState | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettings] = useState<Settings>(DEFAULTS);
+  const [stored, setSettings] = useState<Settings>(DEFAULTS);
+  // Without the shared clock (a deployed build), a saved `follow` is ignored.
+  const settings = useMemo(() => (SHARED_REPLAY ? stored : { ...stored, follow: false }), [stored]);
   const [ready, setReady] = useState(false);
   const [shared, setShared] = useState<SharedClock | null>(null);
   // The shared clock's current minute, advanced locally between polls while

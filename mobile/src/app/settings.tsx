@@ -7,7 +7,7 @@ import { Pressable, TextInput, View } from 'react-native';
 import { useApi } from '@/api/client';
 import type { Run } from '@/api/types';
 import { Button, Card, IconBox, Notice, Screen, Section, Status, T, Toggle } from '@/components/ui';
-import { defaultApiUrl } from '@/config';
+import { defaultApiUrl, SHARED_REPLAY } from '@/config';
 import { formatIst, momentsFor, RUN_LABELS } from '@/replay';
 import { useReplayControls } from '@/replay-clock';
 import { useApp } from '@/state';
@@ -52,6 +52,7 @@ export default function Settings() {
       </Section>
       <Status api={runs} />
 
+      {SHARED_REPLAY ? (
       <Section>
         <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.m }}>
           <IconBox icon={Radio} size={40} />
@@ -62,6 +63,7 @@ export default function Settings() {
           <Toggle value={follow} onChange={(v) => { setControlError(null); update({ follow: v }); }} label={t('followShared')} />
         </Card>
       </Section>
+      ) : null}
 
       {follow ? (
         <Section title={t('sharedClock')}>
