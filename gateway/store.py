@@ -35,6 +35,11 @@ INSERT_SQL = {
     # the gateway confirming it holds a load-shedding notice, or its cancellation (a repeat changes nothing)
     "notice_ack": """UPDATE shedding_notice SET gateway_id = %(gateway_id)s, acked_at = COALESCE(acked_at, %(at)s::timestamptz)
         WHERE id = %(id)s""",
+    # the gateway confirming a line clearance (islanding blocked) or its return (islanding allowed again)
+    "line_clear_ack": """UPDATE line_clear SET gateway_id = %(gateway_id)s,
+        acked_at = CASE WHEN %(released)s THEN acked_at ELSE COALESCE(acked_at, %(at)s::timestamptz) END,
+        release_acked_at = CASE WHEN %(released)s THEN COALESCE(release_acked_at, %(at)s::timestamptz) ELSE release_acked_at END
+        WHERE id = %(id)s""",
     "notice_cancel_ack": """UPDATE shedding_notice SET gateway_id = %(gateway_id)s,
         cancel_acked_at = COALESCE(cancel_acked_at, %(at)s::timestamptz) WHERE id = %(id)s""",
     # a live day registers itself (gateway/service.py); a repeat, or the cloud having done it first, changes nothing

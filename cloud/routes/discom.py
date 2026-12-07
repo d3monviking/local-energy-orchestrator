@@ -187,6 +187,74 @@ async def cancel_shedding_notice(notice_id: int, cancelled_at: datetime | None =
     return _notice_json(row)
 
 
+# ---------------------------------------------------------------- line clearance (islanding lockout)
+
+class LineClear(BaseModel):
+    ref: str = ""                              # BESCOM's line-clear permit number
+    requested_by: str | None = None
+    reason: str = ""
+    requested_at: datetime | None = None       # default: now (required if the system runs on simulated time)
+
+
+def _lc_json(r) -> dict:
+    def t(x):
+        return x.isoformat() if x else None
+    active = r["released_at"] is None
+    confirmed = r["acked_at"] is not None if active else r["release_acked_at"] is not None
+    return {"id": r["id"], "dt_id": r["dt_id"], "ref": r["ref"], "requested_by": r["requested_by"], "reason": r["reason"],
+            "requested_at": t(r["requested_at"]), "released_at": t(r["released_at"]), "active": active,
+            # LEO's confirmation: while active, that islanding is blocked; once released, that it is allowed again
+            "gateway": {"id": r["gateway_id"], "acked_at": t(r["acked_at"]), "release_acked_at": t(r["release_acked_at"])},
+            "islanding": ("blocked" if confirmed else "blocking (waiting for the gateway)") if active
+                         else ("allowed" if confirmed else "allowing (waiting for the gateway)")}
+
+
+def _now_or(v: datetime | None) -> datetime:
+    if v is not None:
+        if v.tzinfo is None:
+            raise HTTPException(422, "times need a time zone, e.g. 2026-04-27T14:00:00+05:30")
+        return v
+    if os.environ.get("LEO_TIME", "mqtt") != "system":
+        raise HTTPException(422, "a time is required: this system runs on simulated time")
+    return datetime.now(timezone.utc)
+
+
+@router.post("/api/discom/line-clear")
+async def take_line_clear(lc: LineClear) -> dict:
+    """BESCOM takes a line clearance on this DT's LV network. The gateway pulls it and stops islanding the network in
+    outages (critical premises keep their own backup circuit) until it is returned; `islanding` says when LEO has
+    confirmed. Linemen must still test and earth the line as usual: this removes the battery as a source, nothing more."""
+    at = _now_or(lc.requested_at)
+    async with db.pool().acquire() as conn:
+        dt_id = await conn.fetchval("SELECT dt_id FROM neighbourhood ORDER BY id LIMIT 1")
+        if dt_id is None:
+            raise HTTPException(409, "no neighbourhood is registered")
+        row = await conn.fetchrow(
+            """INSERT INTO line_clear (dt_id, ref, requested_by, reason, requested_at) VALUES ($1,$2,$3,$4,$5) RETURNING *""",
+            dt_id, lc.ref, lc.requested_by, lc.reason, at)
+    return _lc_json(row)
+
+
+@router.post("/api/discom/line-clear/{lc_id}/release")
+async def release_line_clear(lc_id: int, released_at: datetime | None = Body(None, embed=True)) -> dict:
+    """The line clearance is returned: LEO may island the network again once the gateway confirms."""
+    at = _now_or(released_at)
+    async with db.pool().acquire() as conn:
+        row = await conn.fetchrow("UPDATE line_clear SET released_at = COALESCE(released_at, $2) WHERE id = $1 RETURNING *",
+                                  lc_id, at)
+    if row is None:
+        raise HTTPException(404, f"no line clearance {lc_id}")
+    return _lc_json(row)
+
+
+@router.get("/api/discom/line-clear")
+async def list_line_clear() -> list[dict]:
+    """Line clearances, newest first."""
+    async with db.pool().acquire() as conn:
+        rows = await conn.fetch("SELECT * FROM line_clear ORDER BY id DESC LIMIT 50")
+    return [_lc_json(r) for r in rows]
+
+
 # ---------------------------------------------------------------- helpers
 
 def _j(v):
@@ -310,7 +378,8 @@ async def reliability(run_id: str) -> dict:
         run = await _require_run(conn, run_id)
         ev = await conn.fetch(
             """SELECT ts, kind::text AS kind, scope, source, payload FROM event
-               WHERE run_id = $1 AND kind IN ('grid_loss','backup_start','restore','grid_return','backup_end','load_shedding_notice')
+               WHERE run_id = $1 AND kind::text IN ('grid_loss','backup_start','restore','grid_return','backup_end',
+                                                     'load_shedding_notice','island_start','island_end','island_blocked')
                ORDER BY ts, id""", run_id)
         crit = {r["id"]: r["critical_class"] for r in await conn.fetch(
             "SELECT id, critical_class::text AS critical_class FROM household WHERE is_critical")}
@@ -326,6 +395,9 @@ async def reliability(run_id: str) -> dict:
         bstart = next((e for e in inside if e["kind"] == "backup_start"), None)
         pay = _j(loss["payload"])
         premises = _j(bstart["payload"]).get("premises", []) if bstart else []
+        i_start = next((e for e in inside if e["kind"] == "island_start"), None)
+        i_end = next((e for e in inside if e["kind"] == "island_end"), None)
+        i_blocked = next((e for e in inside if e["kind"] == "island_blocked"), None)
         dur = round((back["ts"] - loss["ts"]).total_seconds() / 60) if back else None
         mins = lambda hid: min(served_min.get(hid, 0), dur) if dur is not None else served_min.get(hid, 0)  # noqa: E731
         outages.append({
@@ -341,6 +413,18 @@ async def reliability(run_id: str) -> dict:
             "restoration": [{"ts": e["ts"].isoformat(), "batch": _j(e["payload"]).get("batch"),
                              "n_premises": len(_j(e["payload"]).get("household_ids", []))}
                             for e in inside if e["kind"] == "restore"],
+            # Community islanding: every other home on an essential supply (smart meter held to cap_w)
+            "essential_supply": None if not (i_start or i_blocked) else {
+                "islanded": i_start is not None,
+                "blocked_by_line_clear": i_blocked is not None,
+                "homes": _j((i_start or i_blocked)["payload"]).get("homes"),
+                "cap_w": _j(i_start["payload"]).get("cap_w") if i_start else None,
+                "start": i_start["ts"].isoformat() if i_start else None,
+                "end": i_end["ts"].isoformat() if i_end else None,
+                "end_reason": _j(i_end["payload"]).get("reason") if i_end else None,
+                "customer_hours": _j(i_end["payload"]).get("customer_hours") if i_end else None,
+                "energy_kwh": _j(i_end["payload"]).get("energy_kwh") if i_end else None,
+            },
         })
     return {"run_id": run_id, "n_outages": len(outages),
             "customer_minutes_note": "premise-minutes are backup-metered 15-minute intervals with energy delivered, capped at the outage length",

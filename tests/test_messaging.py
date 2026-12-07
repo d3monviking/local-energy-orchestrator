@@ -22,7 +22,7 @@ SAMPLE = {
     "load_shedding_cancelled": {"start": CUT_START, "end": CUT_END},
     "grid_loss": {"expected_end": CUT_END, "planned": True},
     "backup_start": {"limit_a": 16, "limit_kw": 4.0},
-    "restore": {}, "grid_return": {}, "overload_trip": {},
+    "restore": {}, "grid_return": {}, "overload_trip": {}, "island_end": {},
     "dr_auto_shift": {"slot_ist": 10.75},
     "dr_auto_ac": {"start": DR_START, "end": DR_END, "payment_rs": 75},
     "dr_offer": {"start": DR_START, "end": DR_END, "level_rs": 50},
@@ -44,6 +44,15 @@ def test_day_words_are_relative_to_sending_time():
     assert fmt_day(DR_START, OFFER_AT, "kn") == "ನಾಳೆ"
     assert fmt_day(DR_START, "2026-04-26T19:00:00+00:00", "en") == "today"   # 00:30 IST: already the 27th
     assert fmt_day(DR_START, "2026-04-20T08:00:00+00:00", "en") == "on 27 Apr"
+
+
+@pytest.mark.parametrize("planned", [True, False])
+def test_grid_loss_with_essential_power_still_fits_one_sms(planned):
+    f = {"expected_end": CUT_END, "planned": planned, "essential_w": 150}
+    en, kn = render("grid_loss", "en", f, NOTICE_AT), render("grid_loss", "kn", f, NOTICE_AT)
+    assert "150 W" in en and "150 W" in kn
+    assert sms_segments(en) == 1, en
+    assert sms_segments(kn) <= 3, kn
 
 
 @pytest.mark.parametrize("kind", sorted(TEMPLATES))

@@ -52,6 +52,7 @@ from gateway.controller import DEFAULT_POLICY, PHASES, Controller, TickOutput
 from gateway.devices import DeviceError, Inverters, PremiseMeters
 from gateway.ingest import IngestError, Ingestor, SupplyClock
 from gateway.registry import Registry, load_registry
+from gateway.orchestrator.design import FINAL_DESIGN
 from gateway.store import Buffer, Uplink
 
 log = logging.getLogger("leo.gateway")
@@ -163,6 +164,7 @@ class Run:
     halt_reason: str = ""
     notice_ids: set = field(default_factory=set)       # load-shedding notices this run has dealt with (gateway pulls them)
     notice_cancelled: set = field(default_factory=set)
+    line_clear_seen: dict = field(default_factory=dict)  # line_clear id -> "on" / "off": what this run has applied
     supply_clock: SupplyClock = field(default_factory=SupplyClock)   # newest report wins, per sensor
     transition_ts: set = field(default_factory=set)    # mode_transition has one row per (run, instant)
 
@@ -359,7 +361,8 @@ class Gateway:
                 run.plan_kw[p] = np.array([r[2] for r in rows if r[0] == p])
             dvdp = registry.voltage_sensitivity()
             run.controller = Controller(registry.blocks, registry.sensors, registry.premises,
-                                        registry.nominal_v_ln, registry.v_limit_pct, dvdp, policy=BATTERY_POLICY)
+                                        registry.nominal_v_ln, registry.v_limit_pct, dvdp, policy=BATTERY_POLICY,
+                                        homes=registry.homes, island_kw_home=FINAL_DESIGN.get("island_kw_home", 0.0))
             # The final design's live controls (contracts/migrations/007): None where the plan does not use them.
             col = lambda p, k: [r[k] if len(r) > k else None for r in rows if r[0] == p]
             price = {p: col(p, 5) for p in PHASES}
@@ -597,6 +600,12 @@ class Gateway:
                     run.meters.set_limit(h, amps)
                 except DeviceError as exc:
                     log.error("backup limit for %s failed: %s", h, exc)
+        if out.island_limit_w is not None and run.meters is not None:
+            for p, w in out.island_limit_w.items():
+                try:
+                    run.meters.set_island_limit(p, w)
+                except DeviceError as exc:
+                    log.error("essential-supply limit for phase %s failed: %s", p, exc)
 
     # ---- live mode: the gateway runs its own day ---------------------------
 
@@ -729,7 +738,7 @@ class Gateway:
     CHECKPOINT_FIELDS = ("run_id", "plan_date", "control", "plan_kw", "last_tick", "pending", "energy_kwh",
                          "islanded_in_interval", "meter_kwh", "soc", "transition_ts", "supply_clock", "halted",
                          "halt_reason", "plan_run_id", "start_key", "controller", "blind_in_interval", "notice_ids",
-                         "notice_cancelled")
+                         "notice_cancelled", "line_clear_seen")
 
     def _checkpoint(self, run: Run) -> None:
         """Save what a restarted gateway needs to carry on this day: the controller's state and the
@@ -780,7 +789,7 @@ class Gateway:
 
     def _periodic(self) -> None:
         """What the gateway asks the cloud, every few seconds while the link is up (on the uplink thread)."""
-        for check in (self._watch_plan, self._watch_notices, self._send_heartbeat):
+        for check in (self._watch_plan, self._watch_notices, self._watch_line_clear, self._send_heartbeat):
             try:
                 check()
             except Exception as exc:                       # the cloud is unreachable or in a bad moment: nothing to learn
@@ -844,6 +853,43 @@ class Gateway:
         todo = [r for r in rows if r[0] not in run.notice_ids or (r[5] is not None and r[0] not in run.notice_cancelled)]
         if todo:
             self.submit(self._apply_notices, run.run_id, todo)
+
+    def _watch_line_clear(self) -> None:
+        """BESCOM's line clearances on this LV network (POST /api/discom/line-clear). While one is in force the gateway
+        never islands the network, so a lineman working on it cannot find it live from the battery side."""
+        run = self.run
+        if run is None or run.controller is None:
+            return
+        if self._watch_conn is None or self._watch_conn.closed:
+            self._watch_conn = db_connect()
+        try:
+            with self._watch_conn.cursor() as cur:
+                cur.execute("""SELECT id, ref, requested_by, released_at FROM line_clear
+                               WHERE dt_id = (SELECT dt_id FROM neighbourhood WHERE id = %s)
+                                 AND (released_at IS NULL OR release_acked_at IS NULL) ORDER BY id""",
+                            (run.registry.dt_id,))
+                rows = cur.fetchall()
+            self._watch_conn.rollback()
+        except Exception:
+            self._watch_conn = None
+            raise
+        todo = [r for r in rows if run.line_clear_seen.get(r[0]) != ("off" if r[3] is not None else "on")]
+        if todo:
+            self.submit(self._apply_line_clear, run.run_id, todo)
+
+    def _apply_line_clear(self, run_id: str, rows: list) -> None:
+        run = self.run
+        if run is None or run.run_id != run_id or run.controller is None:
+            return
+        now = self._clock_now() or run.last_tick or run.day_start
+        for id_, ref, by, released_at in rows:
+            state = "off" if released_at is not None else "on"
+            run.line_clear_seen[id_] = state
+            active = any(v == "on" for v in run.line_clear_seen.values())
+            self._persist(run, run.controller.set_line_clear(now, active, ref=ref, by=by or ""))
+            self._emit("line_clear_ack", id=id_, gateway_id=GATEWAY_ID, at=now, released=state == "off")
+            log.warning("line clearance %s (%s) %s: islanding %s", id_, ref, "returned" if state == "off" else "taken",
+                        "blocked" if active else "allowed again")
 
     def _apply_notices(self, run_id: str, rows: list) -> None:
         run = self.run

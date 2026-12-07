@@ -28,7 +28,9 @@ from pathlib import Path
 import numpy as np
 
 FINAL_DESIGN = {"name": "leo_60_15_pxgd_sun_nc_cc", "price_k": 10.0, "rating_guard": True, "guard_offpeak": True,
-                "night_charge": True, "charge_cap": True, "night_headroom": False}
+                "night_charge": True, "charge_cap": True, "night_headroom": False,
+                # Outages: island the LV network, every home held to 150 W (docs/results_r6.md R6.4; r7 report).
+                "island_kw_home": 0.15}
 PEAK_DAY_PCT = 20.0          # eval/sweep.py PEAK_DAY_PCT
 RATING_PF = 0.95             # kW per kVA of the per-phase rating, as everywhere in LEO
 EVENING_IDX = range(43, 72)  # the sweep's evening-peak intervals (16:30-23:30 IST interval ends)

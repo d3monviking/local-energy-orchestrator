@@ -171,3 +171,82 @@ def test_notice_window_passing_without_a_cut_clears_pre_outage():
     c.announce_load_shedding(DAY + timedelta(hours=8), start, end)
     out = c.on_tick(end + timedelta(minutes=15), {p: 0.8 for p in PHASES})
     assert c.mode.mode == "normal" and out.transitions[0].reason == "announced cut window passed"
+
+
+# ---- community islanding -------------------------------------------------
+
+def _homes(n_per_phase=40) -> pd.DataFrame:
+    rows = [{"household_id": h, "phase": p} for h, p in zip(premises()["household_id"], premises()["phase"])]
+    rows += [{"household_id": f"HH-{p}{k:03d}", "phase": p} for p in PHASES for k in range(n_per_phase)]
+    return pd.DataFrame(rows)
+
+
+def island_controller(n_per_phase=40) -> Controller:
+    blocks = {p: BlockSpec(p, BLOCK.capacity_kwh, BLOCK.power_kw) for p in PHASES}
+    c = Controller(blocks, sensors(), premises(), 250.0, 6.0, {p: DVDP for p in PHASES},
+                   homes=_homes(n_per_phase), island_kw_home=0.15)
+    c.start_day(DAY.date(), {p: np.full(96, 40.0) for p in PHASES})
+    return c
+
+
+def test_outage_islands_every_home_at_the_essential_limit_and_accounts_for_it():
+    c = island_controller()
+    _all_supply(c, False)
+    t0 = DAY + timedelta(hours=14)
+    out = c.on_tick(t0, {p: 0.8 for p in PHASES})
+    kinds = [e.kind for e in out.events]
+    assert kinds == ["grid_loss", "backup_start", "island_start"]
+    start = out.events[-1].payload
+    assert start["homes"] == 120 and start["cap_w"] == 150
+    assert out.island_limit_w == {p: pytest.approx(150.0) for p in PHASES}     # 40 x 150 W = 6 kW: within the block
+    c.on_tick(t0 + timedelta(minutes=30), {p: 0.75 for p in PHASES})
+    _all_supply(c, True)
+    out = c.on_tick(t0 + timedelta(minutes=60), {p: 0.7 for p in PHASES})
+    end = next(e for e in out.events if e.kind == "island_end")
+    assert end.payload["reason"] == "grid returned"
+    assert end.payload["customer_hours"] == pytest.approx(120.0)               # 120 homes x 1 h
+    assert end.payload["energy_kwh"] == pytest.approx(18.0)                    # x 150 W
+    assert out.island_limit_w == {p: 0.0 for p in PHASES}
+
+
+def test_island_shares_what_is_left_after_critical_premises_when_power_is_short():
+    c = island_controller(n_per_phase=200)                                      # 200 x 150 W = 30 kW > a 15 kW inverter
+    _all_supply(c, False)
+    out = c.on_tick(DAY + timedelta(hours=14), {p: 0.8 for p in PHASES})
+    assert 0 < out.island_limit_w["Y"] < 150.0
+    assert out.island_limit_w["Y"] * 200 / 1000 + 10 * 250 / 1000 == pytest.approx(15.0)   # clinic-class 10 A first
+
+
+def test_line_clear_blocks_islanding_but_not_critical_backup():
+    c = island_controller()
+    out = c.set_line_clear(DAY + timedelta(hours=9), True, ref="LC/1", by="AE")
+    assert [e.kind for e in out.events] == ["line_clear_on"]
+    _all_supply(c, False)
+    out = c.on_tick(DAY + timedelta(hours=14), {p: 0.8 for p in PHASES})
+    assert [e.kind for e in out.events] == ["grid_loss", "backup_start", "island_blocked"]
+    assert out.island_limit_w is None and out.premise_limits_a["HH-056"] > 0
+
+
+def test_line_clear_taken_mid_outage_ends_the_island():
+    c = island_controller()
+    _all_supply(c, False)
+    t0 = DAY + timedelta(hours=14)
+    c.on_tick(t0, {p: 0.8 for p in PHASES})
+    out = c.set_line_clear(t0 + timedelta(minutes=20), True)
+    assert [e.kind for e in out.events] == ["line_clear_on", "island_end"]
+    assert out.island_limit_w == {p: 0.0 for p in PHASES}
+
+
+def test_pre_outage_reserve_covers_every_home_when_islanding():
+    a, b = controller(), island_controller()
+    t = DAY + timedelta(hours=8)
+    a.announce_load_shedding(t, t + timedelta(hours=6), t + timedelta(hours=7, minutes=30))
+    b.announce_load_shedding(t, t + timedelta(hours=6), t + timedelta(hours=7, minutes=30))
+    assert all(b.notice.reserve_soc[p] > a.notice.reserve_soc[p] for p in PHASES)
+
+
+def test_no_homes_means_no_islanding():
+    c = controller()
+    _all_supply(c, False)
+    out = c.on_tick(DAY + timedelta(hours=14), {p: 0.8 for p in PHASES})
+    assert "island_start" not in [e.kind for e in out.events] and out.island_limit_w is None

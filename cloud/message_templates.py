@@ -18,7 +18,9 @@ Fields by kind (all times ISO 8601 / datetime, timezone-aware):
 
     load_shedding_notice  start, end
     load_shedding_cancelled  start, end
-    grid_loss             expected_end (optional), planned (bool, default False)
+    grid_loss             expected_end (optional), planned (bool, default False),
+                          essential_w (optional: the LV network is islanded, every home held to this many watts)
+    island_end            — (the batteries ran low: the essential supply has ended before the grid returned)
     backup_start          limit_a, limit_kw          (per premise; 0 = nothing available for it now)
     restore               —                          (this premise is back on the grid)
     grid_return           —
@@ -114,17 +116,33 @@ def _load_shedding_cancelled(f, at, lang):
     return f"LEO: {day} {_span(f, lang)} ನಿಗದಿಯಾಗಿದ್ದ ವಿದ್ಯುತ್ ಕಡಿತವನ್ನು ಡಿಸ್ಕಾಮ್ ರದ್ದುಗೊಳಿಸಿದೆ."
 
 
+def _essential(f, lang) -> str:
+    w = f.get("essential_w")
+    if not w:
+        return ""
+    if lang == "en":
+        return f" Essential power from LEO: lights, fans, phones (max {float(w):.0f} W)."
+    return f" LEO ಅಗತ್ಯ ವಿದ್ಯುತ್: ದೀಪ, ಫ್ಯಾನ್, ಫೋನ್ ({float(w):.0f} W ವರೆಗೆ)."
+
+
+def _island_end(f, at, lang):
+    if lang == "en":
+        return "LEO: Community batteries are low, so essential power has ended. We will message you when grid power returns."
+    return "LEO: ನೆರೆಹೊರೆಯ ಬ್ಯಾಟರಿಗಳು ಕಡಿಮೆಯಾಗಿವೆ, ಅಗತ್ಯ ವಿದ್ಯುತ್ ನಿಂತಿದೆ. ಗ್ರಿಡ್ ವಿದ್ಯುತ್ ಬಂದಾಗ ತಿಳಿಸುತ್ತೇವೆ."
+
+
 def _grid_loss(f, at, lang):
     end = f.get("expected_end")
+    ess = _essential(f, lang)
     if f.get("planned"):
         if lang == "en":
-            return "LEO: The scheduled power cut has started." + (f" Power returns about {fmt_time(end, lang)}." if end else "")
-        return "LEO: ನಿಗದಿತ ವಿದ್ಯುತ್ ಕಡಿತ ಆರಂಭವಾಗಿದೆ." + (f" ಸುಮಾರು {fmt_time(end, lang)} ಕ್ಕೆ ವಿದ್ಯುತ್ ಮರಳುತ್ತದೆ." if end else "")
+            return "LEO: The scheduled power cut has started." + (f" Power returns about {fmt_time(end, lang)}." if end else "") + ess
+        return "LEO: ನಿಗದಿತ ವಿದ್ಯುತ್ ಕಡಿತ ಆರಂಭವಾಗಿದೆ." + (f" ಸುಮಾರು {fmt_time(end, lang)} ಕ್ಕೆ ವಿದ್ಯುತ್ ಮರಳುತ್ತದೆ." if end else "") + ess
     if lang == "en":
         return ("LEO: Power cut in your area." + (f" Expected back about {fmt_time(end, lang)}." if end else "")
-                + " We will message you when it returns.")
+                + ess + " We will message you when it returns.")
     return ("LEO: ನಿಮ್ಮ ಪ್ರದೇಶದಲ್ಲಿ ವಿದ್ಯುತ್ ಕಡಿತ." + (f" ಸುಮಾರು {fmt_time(end, lang)} ರೊಳಗೆ ಮರಳುವ ನಿರೀಕ್ಷೆ." if end else "")
-            + " ವಿದ್ಯುತ್ ಬಂದಾಗ ತಿಳಿಸುತ್ತೇವೆ.")
+            + ess + " ವಿದ್ಯುತ್ ಬಂದಾಗ ತಿಳಿಸುತ್ತೇವೆ.")
 
 
 def _backup_start(f, at, lang):
@@ -194,6 +212,7 @@ TEMPLATES = {
     "load_shedding_notice": _load_shedding_notice,
     "load_shedding_cancelled": _load_shedding_cancelled,
     "grid_loss": _grid_loss,
+    "island_end": _island_end,
     "backup_start": _backup_start,
     "restore": _restore,
     "grid_return": _grid_return,

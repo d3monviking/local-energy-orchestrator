@@ -242,6 +242,14 @@ class Field:
             raise RuntimeError(f"meter {household_id} read: {rr}")
         return rr.registers[0] / 10.0 * self.nominal_v_ln / 1000.0
 
+    def island_limit_kw(self, phase: str) -> float:
+        """What the smart-meter head-end holds every other home on `phase` to while the LV network is islanded (0 = off)."""
+        from gateway.devices import HEAD_END_UNIT, ISLAND_LIMIT_REG
+        rr = self.met.read_holding_registers(address=ISLAND_LIMIT_REG[phase], count=1, device_id=HEAD_END_UNIT)
+        if rr.isError():
+            raise RuntimeError(f"head-end read: {rr}")
+        return rr.registers[0] / 1000.0
+
     def meter_record(self, household_id: str, cumulative_kwh: float, current_a: float, limit_active: bool) -> None:
         self._met_write(household_id, 30000, cumulative_kwh * 100)
         self._met_write(household_id, 30001, current_a * 10)

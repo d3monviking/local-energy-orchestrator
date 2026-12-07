@@ -112,6 +112,10 @@ class Inverters(_Link):
                                  grid_present=bool(r[3]), alarm_bits=r[4], backup_kw=r[5] / 1000.0)
 
 
+HEAD_END_UNIT = 247                                      # the smart-meter head-end bridge on the meters' Modbus server
+ISLAND_LIMIT_REG = {"R": 30100, "Y": 30101, "B": 30102}  # W per home on essential supply, per phase
+
+
 @dataclass
 class MeterReading:
     backup_kwh: float       # cumulative
@@ -128,6 +132,12 @@ class PremiseMeters(_Link):
 
     def set_limit(self, household_id: str, amps: float) -> None:
         self.write(self.unit_by_household[household_id], 30010, round(max(0.0, amps) * 10))
+
+    def set_island_limit(self, phase: str, watts: float) -> None:
+        """Community islanding: every home on `phase` that is not a backup premise is held to `watts` (0 = no limit,
+        the grid is back). In the field this is one group load-limit command to BESCOM's smart-meter head-end (the
+        meters' load-control relay, to be confirmed with BESCOM); here the meters' mock serves it as unit 247."""
+        self.write(HEAD_END_UNIT, ISLAND_LIMIT_REG[phase], round(max(0.0, watts)))
 
     def read_meter(self, household_id: str) -> MeterReading:
         r = self.read(self.unit_by_household[household_id], 30000, 3)

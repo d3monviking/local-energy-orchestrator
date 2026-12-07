@@ -250,6 +250,10 @@ def run_day(
     hh_bus_by_phase = {p: feeder.household.loc[feeder.household["phase"] == p, "bus_id"].tolist() for p in PHASES}
     sensors = list(feeder.sensor.itertuples())
     premises_by_phase = {p: devices.premises.loc[devices.premises["phase"] == p, "household_id"].tolist() for p in PHASES}
+    # Homes community islanding serves: every home on the phase that is not on the backup circuit.
+    island_by_phase = {p: [h for h in feeder.household.loc[feeder.household["phase"] == p, "id"]
+                           if h not in set(premises_by_phase[p]) and h in gross_load_kw.columns] for p in PHASES}
+    island_stats = {"customer_h": 0.0, "kwh": 0.0}
     root_idx = get_bus_index(net, feeder.root)
     state = ArmState()
     meter_kwh = {h: 0.0 for h in devices.premises["household_id"]}
@@ -355,6 +359,7 @@ def run_day(
             # Backup circuit: each premise draws what it wants up to the
             # limit the gateway set on its meter; the block supplies what it can.
             want = {}
+            isl_kw = {p: 0.0 for p in PHASES}
             for p in PHASES:
                 total = 0.0
                 if not phase_up(p, a):
@@ -363,12 +368,23 @@ def run_day(
                         lim = devices.premise_limit_kw(h)
                         want[h] = (p, min(gross, lim), gross > lim + 1e-9)
                         total += want[h][1]
+                    # Islanded LV network: every other home draws what it wants up to its smart meter's limit.
+                    isl = devices.island_limit_kw(p)
+                    if isl > 0 and island_by_phase[p]:
+                        g = gross_load_kw.loc[ts, island_by_phase[p]].clip(lower=0.0).to_numpy()
+                        isl_kw[p] = float(np.minimum(g, isl).sum())
+                        total += isl_kw[p]
                 devices.set_backup_demand(p, total)
             seg_h = (b - a).total_seconds() / 3600.0
             tel = devices.advance(PHASES, (b - a).total_seconds())
             for p in PHASES:
                 energy_kwh[p] += tel[p]["power_kw"] * seg_h
-            demand_by_phase = {p: sum(w[1] for w in want.values() if w[0] == p) for p in PHASES}
+            demand_by_phase = {p: sum(w[1] for w in want.values() if w[0] == p) + isl_kw[p] for p in PHASES}
+            for p in PHASES:
+                if isl_kw[p] > 0:
+                    frac = tel[p]["backup_kw"] / demand_by_phase[p] if demand_by_phase[p] > 0 else 0.0
+                    island_stats["kwh"] += isl_kw[p] * frac * seg_h
+                    island_stats["customer_h"] += len(island_by_phase[p]) * seg_h * min(1.0, frac)
             for h, (p, kw, limited) in want.items():
                 frac = tel[p]["backup_kw"] / demand_by_phase[p] if demand_by_phase[p] > 0 else 0.0
                 draw = kw * frac
@@ -450,8 +466,10 @@ def run_day(
     if not live_driven:
         devices.gateway_stop()
     cur.close()
-    print(f"{run_id}: finished, {n_trips} overload trip(s), {devices.missed_acks} missed gateway ack(s)")
-    return {"trips": n_trips, "missed_acks": devices.missed_acks}
+    print(f"{run_id}: finished, {n_trips} overload trip(s), {devices.missed_acks} missed gateway ack(s)"
+          + (f", {island_stats['customer_h']:.0f} customer-hours on essential supply ({island_stats['kwh']:.1f} kWh)"
+             if island_stats["customer_h"] else ""))
+    return {"trips": n_trips, "missed_acks": devices.missed_acks, "island": island_stats}
 
 
 def write_meter_intervals(

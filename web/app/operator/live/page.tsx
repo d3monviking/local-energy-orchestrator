@@ -22,6 +22,11 @@ const RULE_TEXT: Record<string, string> = {
 };
 
 type DispatchRow = { block_id: string; ts_end: string; setpoint_kw: number; actual_kw: number; soc_after: number; mode: string; rule_triggered: string | null };
+type Outage = {
+  start: string; end: string | null; duration_min: number | null; planned: boolean; premises_on_backup: number;
+  essential_supply: { islanded: boolean; blocked_by_line_clear: boolean; homes: number | null; cap_w: number | null;
+    end: string | null; end_reason: string | null; customer_hours: number | null; energy_kwh: number | null } | null;
+};
 type SensorRow = { sensor_id: string; ts_end: string; voltage_v: number | null; supply_present: boolean };
 
 export default function LiveOperations() {
@@ -29,6 +34,7 @@ export default function LiveOperations() {
   const [meta, setMeta] = useState<RunMeta | null>(null);
   const [dispatch, setDispatch] = useState<DispatchRow[] | null>(null);
   const [sensors, setSensors] = useState<SensorRow[]>([]);
+  const [outages, setOutages] = useState<Outage[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [follow, setFollow] = useState(false);
   const replay = useReplay(run, follow);
@@ -43,6 +49,7 @@ export default function LiveOperations() {
       setMeta(cat.find((c) => c.run_id === run) ?? null);
       setDispatch(d);
       setSensors(s);
+      getJSON<{ outages: Outage[] }>(`/api/discom/${run}/reliability`).then((r) => setOutages(r.outages)).catch(() => setOutages([]));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -99,6 +106,34 @@ export default function LiveOperations() {
 
       {dispatch && meta && (
         <>
+          {outages.map((o, i) => {
+            const es = o.essential_supply;
+            const live = replay.simMs != null && replay.simMs >= ms(o.start) && (o.end == null || replay.simMs < ms(o.end));
+            return (
+              <section key={i} aria-label="Outage" className="mt-8 rounded-lg border border-[var(--leo-border)] px-5 py-4"
+                style={{ borderColor: live ? "var(--leo-warn)" : undefined }}>
+                <h2 className="text-lg font-semibold">
+                  {live ? "Grid down: LEO is running the neighbourhood" : `${o.planned ? "Planned cut" : "Outage"} ${fmtTime(o.start)}–${o.end ? fmtTime(o.end) : "ongoing"}`}
+                </h2>
+                <dl className="mt-3 grid gap-4 text-sm sm:grid-cols-4">
+                  <div><dt className="text-[var(--leo-text-dim)]">Critical premises on backup</dt><dd className="text-xl font-semibold tabular-nums">{o.premises_on_backup}</dd></div>
+                  <div><dt className="text-[var(--leo-text-dim)]">Homes on essential supply</dt>
+                    <dd className="text-xl font-semibold tabular-nums" style={{ color: es?.islanded ? "var(--leo-ok)" : "var(--leo-warn)" }}>
+                      {es?.islanded ? es.homes : es?.blocked_by_line_clear ? "0" : "—"}</dd></div>
+                  <div><dt className="text-[var(--leo-text-dim)]">Limit per home</dt><dd className="text-xl font-semibold tabular-nums">{es?.islanded ? `${es.cap_w ?? 150} W` : "—"}</dd></div>
+                  <div><dt className="text-[var(--leo-text-dim)]">Home-hours supplied</dt><dd className="text-xl font-semibold tabular-nums">{es?.customer_hours != null ? es.customer_hours.toFixed(0) : live ? "…" : "—"}</dd></div>
+                </dl>
+                <p className="mt-3 text-sm text-[var(--leo-text-dim)]">
+                  {es?.blocked_by_line_clear
+                    ? "A BESCOM line clearance was in force, so LEO did not run the network from its batteries; only the critical premises' own backup circuit stayed on."
+                    : es?.islanded
+                      ? `Every home's smart meter is held to ${es.cap_w ?? 150} W (lights, fans, phone charging) and the batteries run the LT network until the grid returns${es.end_reason === "battery at its backup floor" ? ", or, as here, until they ran low" : ""}. Battery charge below shows the drain.`
+                      : "Critical premises were kept on their backup circuit."}
+                </p>
+              </section>
+            );
+          })}
+
           <section aria-labelledby="soc" className="mt-8">
             <h2 id="soc" className="text-lg font-semibold">Battery charge</h2>
             <p className="mb-2 text-sm text-[var(--leo-text-dim)]">Percent of each phase battery&apos;s capacity, kept between 15% and 90% to protect the cells.</p>

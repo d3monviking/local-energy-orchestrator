@@ -950,7 +950,7 @@ async def sms_inbound(body: dict = Body(..., examples=[{"message_id": 812, "from
 # --- Community and profile (C-3) --------------------------------------------
 
 COMMUNITY_EVENT_KINDS = ("load_shedding_notice", "grid_loss", "grid_return", "overload_trip", "backup_start",
-                         "restore", "dr_auto_ac", "dr_auto_shift", "dr_event_start")
+                         "island_start", "island_end", "restore", "dr_auto_ac", "dr_auto_shift", "dr_event_start")
 
 
 @router.get("/api/household/{household_id}/community")

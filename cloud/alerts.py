@@ -31,7 +31,7 @@ from cloud.db import sync_connect
 from cloud.dr_engine.selection import offer_dedupe_key, send_offers
 from cloud.messaging import notify, resolve_audience
 
-ALERTABLE = ("load_shedding_notice", "grid_loss", "backup_start", "restore", "grid_return",
+ALERTABLE = ("load_shedding_notice", "grid_loss", "backup_start", "restore", "grid_return", "island_end",
              "overload_trip", "dr_auto_shift", "dr_auto_ac")
 AC_NOTICE = timedelta(hours=3)
 AC_DEFAULT_DURATION = timedelta(hours=2)
@@ -90,8 +90,20 @@ def plan_alert(conn, run_id: str, run_start, ev: dict):
     if kind == "grid_loss":
         # Premises LEO keeps on backup hear "you're on backup" (backup_start) instead.
         audience = _without(conn, _scope_audience(conn, ev["scope"]), _premises(conn, run_id, "backup_start", ts, ts))
-        return (audience, kind,
-                {"expected_end": p.get("expected_end"), "planned": p.get("cause") == "load_shedding"}, ts) if audience else None
+        with conn.cursor() as cur:   # community islanding started in the same instant: every home has essential power
+            cur.execute("SELECT payload FROM event WHERE run_id = %s AND kind::text = 'island_start' AND ts = %s LIMIT 1",
+                        (run_id, ts))
+            isl = cur.fetchone()
+        fields = {"expected_end": p.get("expected_end"), "planned": p.get("cause") == "load_shedding"}
+        if isl:
+            fields["essential_w"] = (isl[0] or {}).get("cap_w", 150)
+        return (audience, kind, fields, ts) if audience else None
+    if kind == "island_end":
+        # Only when the batteries ran out before the grid came back (grid return is its own message).
+        if p.get("reason") != "battery at its backup floor":
+            return None
+        audience = _without(conn, _scope_audience(conn, ev["scope"]), _premises(conn, run_id, "backup_start", ts - timedelta(days=1), ts))
+        return (audience, kind, {}, ts) if audience else None
     if kind == "backup_start":
         v = _nominal_v(conn)
         per = {pr["household_id"]: {"limit_kw": pr.get("allocated_kw", 0.0),

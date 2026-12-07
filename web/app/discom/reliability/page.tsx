@@ -3,12 +3,18 @@
 import RunSelect, { LoadState, useRunParam } from "@/components/operator/RunSelect";
 import { DISCOM_RUNS, Metrics, PAGE, PageHeader, Section, Tile, ist, useApi } from "@/components/discom/bits";
 import PlannedCuts from "@/components/discom/PlannedCuts";
+import LineClear from "@/components/discom/LineClear";
 
 type Outage = {
   start: string; end: string | null; duration_min: number | null; cause: string | null; planned: boolean; scope: string;
   detected_by: string[]; premises_on_backup: number; critical_premise_minutes_served: number;
   critical_premises_on_backup: { household_id: string; class: string; minutes_served: number }[];
   restoration: { ts: string; batch: number | null; n_premises: number }[];
+  /** Community islanding: every other home on an essential supply, its smart meter held to cap_w. */
+  essential_supply: {
+    islanded: boolean; blocked_by_line_clear: boolean; homes: number | null; cap_w: number | null; start: string | null;
+    end: string | null; end_reason: string | null; customer_hours: number | null; energy_kwh: number | null;
+  } | null;
 };
 type Reliability = { n_outages: number; notices: { ts: string; scheduled_start?: string; scheduled_end?: string; reason?: string }[]; outages: Outage[] };
 
@@ -62,6 +68,16 @@ export default function Reliability() {
             <Tile label="Homes on backup" value={String(o.premises_on_backup)} />
             <Tile label="Critical premise-minutes served" value={String(o.critical_premise_minutes_served)} tone={o.critical_premise_minutes_served > 0 ? "ok" : undefined}
               sub={`${o.critical_premises_on_backup.length} critical premise${o.critical_premises_on_backup.length === 1 ? "" : "s"}`} />
+            {o.essential_supply && (
+              <Tile label="Homes on essential supply"
+                value={o.essential_supply.islanded ? String(o.essential_supply.homes ?? 0) : "None"}
+                tone={o.essential_supply.islanded ? "ok" : "warn"}
+                sub={o.essential_supply.islanded
+                  ? `${o.essential_supply.cap_w ?? 150} W each (lights, fans, phones)` +
+                    (o.essential_supply.customer_hours != null ? ` · ${o.essential_supply.customer_hours.toFixed(0)} home-hours` : "") +
+                    (o.essential_supply.end_reason === "battery at its backup floor" ? " · until the batteries ran low" : "")
+                  : "Not islanded: a line clearance was in force"} />
+            )}
             <Tile label="Detected by" value={detectorsSummary(o.detected_by)} sub={o.detected_by.map(detector).join(", ") || undefined} />
           </Metrics>
           <div className="grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -91,6 +107,10 @@ export default function Reliability() {
           </div>
         </Section>
       ))}
+      <Section title="Line clearance"
+        note="When your linemen work on this DT's LT lines, take the line clearance here. LEO then never runs the network from its batteries in an outage until you return it. Critical premises keep their own backup circuit.">
+        <LineClear />
+      </Section>
       <Section title="Announce a planned cut"
         note="Tell LEO about a scheduled cut. The gateway raises its batteries' reserve ahead of it and confirms here that it has the notice. Households are told by SMS and in the app.">
         <PlannedCuts />

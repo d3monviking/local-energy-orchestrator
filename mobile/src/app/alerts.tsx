@@ -22,6 +22,7 @@ const KIND: Record<string, { icon: LucideIcon; tone: Tone }> = {
   grid_return: { icon: Plug, tone: 'success' },
   restore: { icon: Plug, tone: 'success' },
   backup_start: { icon: ShieldCheck, tone: 'solar' },
+  island_end: { icon: PlugZap, tone: 'warning' },
   dr_offer: { icon: Zap, tone: 'solar' },
   dr_auto_ac: { icon: Fan, tone: 'primary' },
   dr_auto_shift: { icon: Droplets, tone: 'solar' },

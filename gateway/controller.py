@@ -61,6 +61,10 @@ DT_H = 0.25
 INTERVAL = timedelta(minutes=15)
 
 SOC_BACKUP_FLOOR = 0.05      # in Backup the BMS lets the block dig below the daily 15% floor
+# Community islanding (docs/results_r6.md R6.4): with the grid down on a phase, the block runs the DT's LV network
+# (motorised changeover at the DT onto the inverters' load port) and every home that is not a registered backup
+# premise gets an essential supply, its smart meter limited to this (lights, fans, phone charging).
+ISLAND_KW_HOME = 0.15
 PRE_OUTAGE_SOC_CAP = 0.90    # Pre-outage never asks for more than a full block
 PRE_OUTAGE_MARGIN = 1.5      # reserve = 1.5 x the backup premises' allowance for the announced cut
 # (verify) How long C9 plans an unannounced outage to last when spreading
@@ -236,6 +240,11 @@ class _Outage:
     planned: bool
     phases: list
     expected_end: datetime
+    island: bool = False                 # the LV network is islanded (homes on essential supply)
+    island_homes: int = 0
+    island_customer_h: float = 0.0       # sum over homes of hours on essential supply
+    island_kwh: float = 0.0
+    last_ts: Optional[datetime] = None
 
 
 @dataclass
@@ -243,6 +252,7 @@ class TickOutput:
     events: list = field(default_factory=list)          # [EventRecord]
     transitions: list = field(default_factory=list)     # [ModeTransition]
     premise_limits_a: Optional[dict] = None             # {household_id: amps}; None = unchanged
+    island_limit_w: Optional[dict] = None               # {phase: W per home on essential supply, 0 = off}; None = unchanged
 
 
 class Controller:
@@ -256,7 +266,10 @@ class Controller:
 
     def __init__(self, blocks: dict[str, BlockSpec], sensors: pd.DataFrame, premises: pd.DataFrame,
                  nominal_v_ln: float, v_limit_pct: float, dvdp: dict[str, float],
-                 policy: str = DEFAULT_POLICY, params: PolicyParams = PolicyParams()):
+                 policy: str = DEFAULT_POLICY, params: PolicyParams = PolicyParams(),
+                 homes: Optional[pd.DataFrame] = None, island_kw_home: float = 0.0):
+        """`homes`: household_id, phase of every home on the DT (islanding serves those not in `premises`);
+        `island_kw_home` 0 turns islanding off."""
         if policy not in POLICIES:
             raise ValueError(f"policy must be one of {POLICIES}, not {policy!r}")
         self.policy, self.params = policy, params
@@ -278,6 +291,53 @@ class Controller:
         self.day_ts: Optional[pd.DatetimeIndex] = None
         self.local_hour: Optional[np.ndarray] = None
         self.forecast_p50: dict[str, np.ndarray] = {}
+        self.island_kw_home = float(island_kw_home)
+        self.line_clear = False          # BESCOM has a line clearance on this LV network: never island it
+        reg = set(self.premises["household_id"])
+        h = homes if homes is not None else pd.DataFrame(columns=["household_id", "phase"])
+        self.island_n = {p: int(((h["phase"] == p) & ~h["household_id"].isin(reg)).sum()) for p in PHASES}
+
+    # ---- community islanding ----------------------------------------------
+
+    def _island_on(self) -> bool:
+        return getattr(self, "island_kw_home", 0.0) > 0 and not getattr(self, "line_clear", False)
+
+    def set_line_clear(self, ts: datetime, on: bool, ref: str = "", by: str = "") -> TickOutput:
+        """BESCOM takes (or returns) a line clearance on this LV network: while it is on, LEO never islands it, so no
+        lineman can find it live from the battery side. Critical premises keep their own backup circuit."""
+        out = TickOutput()
+        if getattr(self, "line_clear", False) == on:
+            return out
+        self.line_clear = on
+        out.events.append(EventRecord(ts, "line_clear_on" if on else "line_clear_off", "lv_network",
+                                      {"ref": ref, "by": by}, source="discom"))
+        if on and self.outage is not None and self.outage.island:
+            self._end_island(ts, out, reason="line clearance")
+        return out
+
+    def _island_kw(self, p: str) -> float:
+        return getattr(self, "island_kw_home", 0.0) * getattr(self, "island_n", {}).get(p, 0)
+
+    def _end_island(self, ts: datetime, out: TickOutput, reason: str) -> None:
+        o = self.outage
+        out.events.append(EventRecord(ts, "island_end", o.scope, {
+            "reason": reason, "homes": o.island_homes, "customer_hours": round(o.island_customer_h, 2),
+            "energy_kwh": round(o.island_kwh, 2), "minutes": round((ts - o.start).total_seconds() / 60.0, 1)}))
+        o.island = False
+        out.island_limit_w = {p: 0.0 for p in PHASES}
+
+    def _island_limits(self, available_kw: dict, allocations) -> dict:
+        """W per island home on each islanded phase: what the block has left after the critical premises, shared
+        equally, never above the essential cap."""
+        out = {}
+        for p in PHASES:
+            n = self.island_n.get(p, 0)
+            if p not in self.outage.phases or not n:
+                out[p] = 0.0
+                continue
+            left = available_kw[p] - sum(a.allocated_kw for a in allocations if a.phase == p)
+            out[p] = 1000.0 * max(0.0, min(self.island_kw_home, left / n))
+        return out
 
     # ---- day-ahead inputs -------------------------------------------------
 
@@ -314,6 +374,8 @@ class Controller:
         reserve = {}
         for p, block in self.blocks.items():
             kw = float((self.premises.loc[self.premises["phase"] == p, "max_current_a"] * self.nominal_v_ln / 1000.0).sum())
+            if self._island_on():
+                kw += self._island_kw(p)         # every home's essential supply through the cut
             reserve[p] = pre_outage_reserve_soc(block, kw, cut_h)
         self.notice = _Notice(notice_ts, start, end, reason, reserve)
         # `quiet`: a notice that an earlier day's run already announced (a cut that spans midnight), picked up again by the
@@ -351,6 +413,9 @@ class Controller:
         self.__dict__.setdefault("inv_grid", {p: True for p in PHASES})
         self.__dict__.setdefault("_inv_absent", {p: 0 for p in PHASES})
         self.__dict__.setdefault("_sensors_of", {p: list(self.sensors.loc[self.sensors["phase"] == p, "id"]) for p in PHASES})
+        self.__dict__.setdefault("island_kw_home", 0.0)
+        self.__dict__.setdefault("line_clear", False)
+        self.__dict__.setdefault("island_n", {p: 0 for p in PHASES})
 
     def set_inverter_grid(self, phase: str, present: bool) -> bool:
         """One look at an inverter's own grid-present reading. Returns True if what the controller believes about that
@@ -405,7 +470,18 @@ class Controller:
                                             phase_by_hh, available_kw, self.nominal_v_ln)
         limits = {a.household_id: (a.allocated_kw * 1000.0 / self.nominal_v_ln if a.phase in self.outage.phases else 0.0)
                   for a in allocations}
+        self._last_available_kw = available_kw
         return allocations, limits, available_kwh
+
+    def _island_account(self, ts: datetime, soc: dict) -> None:
+        """Customer-hours and energy on essential supply since the last tick (what the limits allowed)."""
+        o = self.outage
+        if o is None or not o.island or o.last_ts is None:
+            return
+        h = max(0.0, (ts - o.last_ts).total_seconds() / 3600.0)
+        lim = getattr(self, "_island_w", {})
+        o.island_customer_h += h * sum(self.island_n.get(p, 0) for p in o.phases if lim.get(p, 0) > 0)
+        o.island_kwh += h * sum(self.island_n.get(p, 0) * lim.get(p, 0) / 1000.0 for p in o.phases)
 
     def on_tick(self, ts: datetime, soc: dict[str, float]) -> TickOutput:
         """C9 at every tick: detect grid loss / return from the sensor
@@ -439,8 +515,23 @@ class Controller:
                     "available_kwh_by_phase": {p: available_kwh[p] for p in phases},
                 }))
                 out.premise_limits_a = limits
+                n_isl = sum(self.island_n.get(p, 0) for p in phases)
+                if n_isl and getattr(self, "island_kw_home", 0.0) > 0:
+                    if self.line_clear:
+                        out.events.append(EventRecord(ts, "island_blocked", scope, {
+                            "reason": "line clearance in force", "homes": n_isl}))
+                    else:
+                        self.outage.island, self.outage.island_homes, self.outage.last_ts = True, n_isl, ts
+                        self._island_w = out.island_limit_w = self._island_limits(self._last_available_kw, allocations)
+                        out.events.append(EventRecord(ts, "island_start", scope, {
+                            "homes": n_isl, "homes_by_phase": {p: self.island_n.get(p, 0) for p in phases},
+                            "cap_w": round(1000 * self.island_kw_home), "limit_w_by_phase": {
+                                p: round(out.island_limit_w[p]) for p in phases}}))
 
         elif self.outage is not None and picture is None:
+            if self.outage.island:
+                self._island_account(ts, soc)
+                self._end_island(ts, out, reason="grid returned")
             out.events.append(EventRecord(ts, "grid_return", self.outage.scope, {"cause": self.outage.cause}))
             self.mode, tr = transition(self.mode, ts, grid_returned=True)
             out.transitions.append(tr)
@@ -461,7 +552,13 @@ class Controller:
         elif self.outage is not None:
             if not self.outage.planned and ts >= self.outage.expected_end:
                 self.outage.expected_end = ts + UNPLANNED_EXTENSION
-            _, out.premise_limits_a, _ = self._allocate(ts, soc)
+            allocations, out.premise_limits_a, _ = self._allocate(ts, soc)
+            if self.outage.island:
+                self._island_account(ts, soc)
+                self.outage.last_ts = ts
+                self._island_w = out.island_limit_w = self._island_limits(self._last_available_kw, allocations)
+                if not any(v > 0 for v in out.island_limit_w.values()):
+                    self._end_island(ts, out, reason="battery at its backup floor")
 
         if self.outage is None and self.notice is not None and ts > self.notice.end:
             if self.mode.mode == "pre_outage":

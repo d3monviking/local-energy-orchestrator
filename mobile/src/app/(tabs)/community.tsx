@@ -20,7 +20,7 @@ const CATEGORY_ICON: Record<string, LucideIcon> = {
 
 const EVENT_ICON: Record<string, LucideIcon> = {
   load_shedding_notice: CalendarClock, grid_loss: PowerOff, grid_return: Zap, overload_trip: TriangleAlert,
-  backup_start: ShieldCheck, restore: RotateCcw, dr_auto_ac: Fan, dr_auto_shift: Droplets, dr_event_start: Activity,
+  backup_start: ShieldCheck, island_start: ShieldCheck, island_end: PowerOff, restore: RotateCcw, dr_auto_ac: Fan, dr_auto_shift: Droplets, dr_event_start: Activity,
 };
 
 export default function CommunityScreen() {

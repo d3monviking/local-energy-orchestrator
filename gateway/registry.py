@@ -39,6 +39,11 @@ class Registry:
     premises: pd.DataFrame       # household_id, phase, priority_class, max_current_a (sorted by household_id)
 
     @property
+    def homes(self) -> pd.DataFrame:
+        """household_id, phase of every home on the DT (community islanding serves those not on the backup circuit)."""
+        return self.feeder.household.rename(columns={"id": "household_id"})[["household_id", "phase"]]
+
+    @property
     def meter_unit_by_household(self) -> dict[str, int]:
         """Premise-meter Modbus unit IDs: 1..N in household_id order."""
         return {h: k for k, h in enumerate(self.premises["household_id"], start=1)}

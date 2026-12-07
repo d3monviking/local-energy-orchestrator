@@ -46,6 +46,9 @@ def build_context(n_units: int = N_UNITS) -> ModbusServerContext:
     # the block (see modbus_battery.py's PYMODBUS_ADDR_OFFSET).
     devices = {u: ModbusDeviceContext(hr=ModbusSequentialDataBlock(BASE_ADDR + 1, [0] * BLOCK_SIZE))
                for u in range(1, n_units + 1)}
+    # Unit 247: the smart-meter head-end bridge. 30100-30102 = W per home on essential supply on R/Y/B while the
+    # LV network is islanded (0 = no limit). The world reads it to cap what every other home can draw.
+    devices[247] = ModbusDeviceContext(hr=ModbusSequentialDataBlock(BASE_ADDR + 1, [0] * 110))
     return ModbusServerContext(devices=devices, single=False)
 
 
