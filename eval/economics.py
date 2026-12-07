@@ -115,6 +115,8 @@ def capex_breakdown(cfg: dict, n_backup: int, A: dict, n_smart: tuple = (0, 0)) 
         items["battery_packs"] = 3 * cap_kwh * c["battery_rs_per_kwh"]
         items["inverters"] = 3 * int(np.ceil(power_kw / c["inverter_unit_max_kw"])) * c["inverter_rs_per_unit"]
         items["backup_circuit"] = n_backup * c["backup_circuit_per_premise_rs"]
+        if cfg.get("island_kw_home"):
+            items["island_switch"] = c.get("island_switch_rs", 0.0)
     hardware = sum(items.values())
     items["installation"] = hardware * c["install_commissioning_pct"] / 100.0
     items["registration_setup"] = c["registration_setup_rs"] / om["dts_per_operator"]

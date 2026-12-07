@@ -1,16 +1,23 @@
 """gateway/orchestrator/design.py — the final LEO design's day-ahead rules, for the cloud planner and the gateway.
 
-The same rules eval/sweep.py runs as config `leo_60_15_pxgd_sun_nc` (docs/results_r5.md J.5-J.9):
+The same rules eval/sweep.py runs as config `leo_60_15_pxgd_sun_nc_cc` / `r7_final` (docs/results_r5.md J.5-J.9,
+docs/results_r6.md R6.2):
 
 - price-aware: the shave/fill targets are tilted by the day's IEX day-ahead prices (PRICE_K kW per Rs/kWh), so
   the block charges in the cheapest midday quarter-hours and discharges in the dearest evening ones;
 - rating guard on ordinary days: the price tilt never lets a phase rise above its rating; on a forecast peak day
   (evening peak in the top PEAK_DAY_PCT of days) the block plain-shaves the peak instead, no prices, no guard;
+- charge cap (round 6): charging never lifts a phase above its rating, every day, peak days included (the plan holds
+  it on the forecast, the gateway on the measured load). Without it, on a forecast peak day the guard is off and
+  midday charging on a DT whose midday load is near its rating was itself the overload;
 - night charging: when the coming night's cheapest IEX hours (00:00-05:30 IST, which close the UTC day) beat the
   next midday's, the block buys there what tomorrow's rooftop export will not give it free, never lifting a phase
   above its rating;
 - the solar-hours shift of enrolled homes' pump / washer / EV load is world-side (sim/loop.py automated_dr):
-  smart plugs, not the battery.
+  smart plugs, not the battery;
+- night_headroom (an option BESCOM can turn on for a named stressed DT, off by default): what midday cannot take
+  under the charge cap is charged at night whatever the price. Best for the transformer, but it buys night power at
+  near-evening IEX prices, so it costs money (docs/results_r6.md R6.2).
 """
 
 from __future__ import annotations
@@ -20,8 +27,8 @@ from pathlib import Path
 
 import numpy as np
 
-FINAL_DESIGN = {"name": "leo_60_15_pxgd_sun_nc", "price_k": 10.0, "rating_guard": True, "guard_offpeak": True,
-                "night_charge": True}
+FINAL_DESIGN = {"name": "leo_60_15_pxgd_sun_nc_cc", "price_k": 10.0, "rating_guard": True, "guard_offpeak": True,
+                "night_charge": True, "charge_cap": True, "night_headroom": False}
 PEAK_DAY_PCT = 20.0          # eval/sweep.py PEAK_DAY_PCT
 RATING_PF = 0.95             # kW per kVA of the per-phase rating, as everywhere in LEO
 EVENING_IDX = range(43, 72)  # the sweep's evening-peak intervals (16:30-23:30 IST interval ends)
@@ -62,9 +69,13 @@ def day_controls(design: dict | None, p50_by_phase: dict[str, np.ndarray], local
     """What the day's plan and the gateway's live control use: price_shift_kw (96, or None), limit_kw (the guard,
     or None), peak_day, and the reasons, for the plan record and the console."""
     out = {"design": (design or {}).get("name", "shave"), "price_shift_kw": None, "limit_kw": None, "peak_day": False,
-           "prices_rs_per_kwh": None, "notes": []}
+           "prices_rs_per_kwh": None, "notes": [], "charge_limit_kw": None, "night_headroom": False}
     if not design:
         return out
+    if design.get("charge_cap"):
+        cc = design["charge_cap"]
+        out["charge_limit_kw"] = rating_kw_phase * (1.0 if cc is True else float(cc))
+    out["night_headroom"] = bool(design.get("night_headroom")) and out["charge_limit_kw"] is not None
     fc_eve = max(sum(float(p50_by_phase[p][i]) for p in p50_by_phase) for i in EVENING_IDX)
     peak_day = peak_day_kw is not None and fc_eve >= peak_day_kw
     out["peak_day"], out["forecast_evening_peak_kw"], out["peak_day_kw"] = peak_day, fc_eve, peak_day_kw
@@ -79,13 +90,15 @@ def day_controls(design: dict | None, p50_by_phase: dict[str, np.ndarray], local
             out["price_shift_kw"] = design["price_k"] * np.array([hp[int((h - 0.25) % 24)] for h in local_hour])
             out["prices_rs_per_kwh"] = [hp[int((h - 0.25) % 24)] for h in local_hour]
     if peak_day:
-        out["notes"].append("forecast peak day: plain peak shave, no prices, no guard")
+        out["notes"].append("forecast peak day: plain peak shave, no prices; charging still held under the rating"
+                            if out["charge_limit_kw"] is not None else "forecast peak day: plain peak shave, no prices, no guard")
     return out
 
 
 def night_charge_kw(design: dict | None, p50: np.ndarray, local_hour: np.ndarray, capacity_kwh: float,
                     power_kw: float, soc_min: float, soc_max: float, efficiency: float,
-                    prices: dict[str, list[float]], plan_date: date_type) -> np.ndarray:
+                    prices: dict[str, list[float]], plan_date: date_type,
+                    charge_limit_kw: float | None = None) -> np.ndarray:
     """Night-charging setpoints for one phase (negative kW in the cheapest 00:00-05:30 IST quarter-hours, else 0),
     eval/sweep.py's rule: buy what tomorrow's rooftop export (today's p50 as the estimate) will not give free, only
     if the cheapest night quarter-hours beat the cheapest of the next midday, like for like."""
@@ -105,6 +118,13 @@ def night_charge_kw(design: dict | None, p50: np.ndarray, local_hour: np.ndarray
     free_kwh = float(np.minimum(np.clip(-p50[solar], 0, None), power_kw).sum()) * DT_H
     need_kwh = max(0.0, (soc_max - soc_min) * capacity_kwh / efficiency - free_kwh)
     k = int(np.ceil(need_kwh / (power_kw * DT_H)))
-    if k and np.sort(npx)[:k].mean() < mid_all[:k].mean():
+    cheaper = bool(k) and np.sort(npx)[:k].mean() < mid_all[:k].mean()
+    headroom = bool(design.get("night_headroom")) and charge_limit_kw is not None
+    if not cheaper and k and headroom:
+        # Stressed DT: only what midday cannot take under the charge cap is bought at night, price or not.
+        room = float(np.clip(charge_limit_kw - p50[solar], 0, power_kw).sum()) * DT_H
+        need_kwh = max(0.0, need_kwh - room)
+        k = int(np.ceil(need_kwh / (power_kw * DT_H)))
+    if k and (cheaper or headroom):
         out[order[:k]] = -power_kw
     return out

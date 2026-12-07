@@ -319,23 +319,30 @@ def run_day_ahead_plan(
         block = battery_by_phase[phase]
         reserve_floor_kwh = SOC_MIN * block["capacity_kwh"]
         p50 = quantiles_by_phase[phase]["p50"].to_numpy()
+        cap_kw = ctl.get("charge_limit_kw")
         setpoints = plan_day(p50, local_hour, block["capacity_kwh"], block["power_kw"], initial_soc_frac,
-                             SOC_MIN, SOC_MAX, EFFICIENCY, ctl["price_shift_kw"], ctl["limit_kw"])
+                             SOC_MIN, SOC_MAX, EFFICIENCY, ctl["price_shift_kw"], ctl["limit_kw"], charge_limit_kw=cap_kw)
         night = night_charge_kw(design, p50, local_hour, block["capacity_kwh"], block["power_kw"], SOC_MIN, SOC_MAX,
-                                EFFICIENCY, prices or {}, plan_date)
+                                EFFICIENCY, prices or {}, plan_date, charge_limit_kw=cap_kw)
         # Night charging never lifts the phase above its rating (or the guard): the live control enforces it on
         # the measured load; the plan holds it on the forecast.
         night_lim = ctl["limit_kw"] if ctl["limit_kw"] is not None else rating_kw_phase
-        soc, plan_intervals = initial_soc_frac, []
+        if cap_kw is not None:
+            night_lim = min(night_lim, cap_kw)
+        soc, plan_intervals, night_kwh = initial_soc_frac, [], 0.0
         for k, (ts, sp, iv) in enumerate(zip(target_ts, setpoints, intervals_by_phase[phase])):
-            charge_lim = None
+            # The charge cap (the gateway enforces it on the measured load every interval); else only at night.
+            charge_lim = cap_kw
+            is_night = False
             if night[k] < 0 and abs(sp) < 1e-9:
                 sp = -min(-night[k], max(0.0, night_lim - float(p50[k])))
-                charge_lim = night_lim
+                charge_lim, is_night = night_lim, True
             sp = float(np.clip(sp, -iv.max_charge_kw, iv.max_discharge_kw))
             if sp < 0:   # the pack's room, as the BMS will hold it
                 sp = -min(-sp, max(0.0, SOC_MAX - soc) * block["capacity_kwh"] / EFFICIENCY / 0.25)
             soc -= (sp / EFFICIENCY if sp > 0 else sp * EFFICIENCY) * 0.25 / block["capacity_kwh"]
+            if is_night and sp < 0:
+                night_kwh += -sp * 0.25
             row = {"ts_end": ts.strftime("%Y-%m-%dT%H:%M:%SZ"), "setpoint_kw": round(sp, 3),
                    "mode": "normal", "soc_target": round(soc, 4)}
             if ctl["price_shift_kw"] is not None:
@@ -352,8 +359,9 @@ def run_day_ahead_plan(
             "controls": {"design": ctl["design"], "peak_day": ctl["peak_day"], "notes": ctl["notes"],
                          "forecast_evening_peak_kw": ctl.get("forecast_evening_peak_kw"),
                          "peak_day_kw": ctl.get("peak_day_kw"), "prices_rs_per_kwh": ctl["prices_rs_per_kwh"],
-                         "night_charge_kwh": round(float(-sum(iv.get("charge_limit_kw") and iv["setpoint_kw"] or 0
-                                                              for iv in plan_intervals)) * 0.25, 2)},
+                         "night_charge_kwh": round(night_kwh, 2),
+                         "charge_cap_kw": None if cap_kw is None else round(cap_kw, 3),
+                         "night_headroom": ctl.get("night_headroom", False)},
         }
     if artifacts is not None:
         artifacts.update({"run_time": run_time, "predicted": predicted_rows, "intervals": interval_rows,

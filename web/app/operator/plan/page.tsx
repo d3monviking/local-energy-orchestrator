@@ -38,6 +38,10 @@ type Controls = {
   peak_day_kw: number | null;
   forecast_evening_peak_kw: number | null;
   night_charge_kwh: Record<string, number | null>;
+  /** Charging never lifts a phase above this (kW), every day including peak days; null if the design has no cap. */
+  charge_cap_kw?: number | null;
+  /** BESCOM's option for a stressed DT: what midday cannot take under the cap is charged at night, price or not. */
+  night_headroom?: boolean;
 };
 type DrOffer = { household_id: string; level: number; is_holdout: boolean };
 type DrEvent = { event_id: string; phase: string; window_start: string; window_end: string; target_kw: number; n_offers: number; n_holdout: number; offers: DrOffer[] };
@@ -60,9 +64,14 @@ const PLANNER_TEXT: Record<string, string> = {
 /** What the final design did with the day, in one sentence. */
 function controlsText(c: Controls | null, nightKwh: number) {
   if (!c) return null;
-  const night = nightKwh > 0.5 ? ` The coming night is cheaper than the next midday, so the batteries also buy ${nightKwh.toFixed(0)} kWh at night.` : "";
+  const night = nightKwh > 0.5
+    ? (c.night_headroom
+      ? ` Midday has too little room under the rating to fill the batteries, so they also take ${nightKwh.toFixed(0)} kWh at night.`
+      : ` The coming night is cheaper than the next midday, so the batteries also buy ${nightKwh.toFixed(0)} kWh at night.`)
+    : "";
+  const cap = c.charge_cap_kw != null ? " Charging still never pushes a phase over its rating." : "";
   if (c.peak_day)
-    return `Forecast peak day: the evening is forecast at ${c.forecast_evening_peak_kw?.toFixed(0)} kW, in the top fifth of days (above ${c.peak_day_kw?.toFixed(0)} kW), so the batteries plainly shave the peak and ignore prices.${night}`;
+    return `Forecast peak day: the evening is forecast at ${c.forecast_evening_peak_kw?.toFixed(0)} kW, in the top fifth of days (above ${c.peak_day_kw?.toFixed(0)} kW), so the batteries plainly shave the peak and ignore prices.${cap}${night}`;
   return `Ordinary day: the batteries follow IEX prices, charging in the cheapest hours and discharging in the dearest, and the rating guard stops that from ever pushing a phase over its rating.${night}`;
 }
 

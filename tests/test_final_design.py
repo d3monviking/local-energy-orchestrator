@@ -31,6 +31,30 @@ def test_peak_day_is_plain_shave():
     assert c["peak_day"] and c["limit_kw"] is None and c["price_shift_kw"] is None
 
 
+def test_charge_cap_holds_on_peak_days_too():
+    """Round 6: the guard is off on a forecast peak day, but charging still never lifts a phase over its rating."""
+    for level in (20.0, 40.0):                              # ordinary day, peak day
+        p50 = {p: np.full(96, level) for p in "RYB"}
+        c = day_controls(FINAL_DESIGN, p50, LH, 31.67, _prices(FLAT, FLAT), D, peak_day_kw=100.0)
+        assert c["charge_limit_kw"] == 31.67
+
+
+def test_plan_charging_never_lifts_a_phase_over_its_rating_on_a_peak_day():
+    from gateway.orchestrator.planner_shave import plan_day
+    load = np.full(96, 28.0)                                # 3.67 kW of headroom under a 31.67 kW rating all day
+    sp = plan_day(load, LH, 60.0, 15.0, 0.15, 0.15, 0.9, 0.92, None, None, charge_limit_kw=31.67)
+    assert (load - np.minimum(sp, 0) <= 31.67 + 1e-6).all() and (sp < 0).any()
+
+
+def test_night_headroom_buys_what_midday_cannot_take():
+    p50 = np.full(96, 30.0)                                 # midday 1.67 kW under the cap: little room to charge there
+    dear_night = [9.0] * 6 + [3.0] * 18                     # night dearer than midday: the default buys nothing
+    off = night_charge_kw(FINAL_DESIGN, p50, LH, 60, 15, 0.15, 0.9, 0.92, _prices(FLAT, dear_night), D, charge_limit_kw=31.67)
+    on = night_charge_kw({**FINAL_DESIGN, "night_headroom": True}, p50, LH, 60, 15, 0.15, 0.9, 0.92,
+                         _prices(FLAT, dear_night), D, charge_limit_kw=31.67)
+    assert not (off < 0).any() and (on < 0).any()
+
+
 def test_no_design_is_plain_shave():
     c = day_controls(None, {p: np.zeros(96) for p in "RYB"}, LH, 31.67, _prices(FLAT, FLAT), D, None)
     assert c["price_shift_kw"] is None and c["limit_kw"] is None

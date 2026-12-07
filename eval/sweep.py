@@ -221,6 +221,25 @@ CONFIGS = {
                                      "guard_offpeak": True, "solar_shift": True, "night_charge": True, "charge_cap": 0.85,
                                      "night_headroom": True,
                                      "label": "LEO final design, charging under 85% of rating, the shortfall charged at night"},
+    # Round 7 (standard ratings): the final design with the charge cap, sized to the DT (60 kWh + 15 kW per phase per
+    # 100 kVA), with islanding, with night charging for what midday cannot take, and at 0.5x / 1.5x size.
+    "r7_final": {"battery": (60.0, 15.0), "battery_per_100kva": (60.0, 15.0), "dr": True, "price_k": PRICE_K,
+                 "rating_guard": True, "guard_offpeak": True, "solar_shift": True, "night_charge": True,
+                 "charge_cap": True, "label": "LEO final design (charging capped at the rating), sized to the DT"},
+    "r7_final_isl": {"battery": (60.0, 15.0), "battery_per_100kva": (60.0, 15.0), "dr": True, "price_k": PRICE_K,
+                     "rating_guard": True, "guard_offpeak": True, "solar_shift": True, "night_charge": True,
+                     "charge_cap": True, "island_kw_home": 0.15,
+                     "label": "LEO final design + islanded essential supply (150 W/home), sized to the DT"},
+    "r7_final_nh": {"battery": (60.0, 15.0), "battery_per_100kva": (60.0, 15.0), "dr": True, "price_k": PRICE_K,
+                    "rating_guard": True, "guard_offpeak": True, "solar_shift": True, "night_charge": True,
+                    "charge_cap": True, "night_headroom": True,
+                    "label": "LEO final design + night charging of what midday cannot take under the rating"},
+    "r7_final_s05": {"battery": (60.0, 15.0), "battery_per_100kva": (60.0, 15.0), "battery_size": 0.5, "dr": True,
+                     "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True, "solar_shift": True,
+                     "night_charge": True, "charge_cap": True, "label": "LEO final design, half size"},
+    "r7_final_s15": {"battery": (60.0, 15.0), "battery_per_100kva": (60.0, 15.0), "battery_size": 1.5, "dr": True,
+                     "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True, "solar_shift": True,
+                     "night_charge": True, "charge_cap": True, "label": "LEO final design, 1.5x size"},
     "leo_30_15_pxgd_sun_nc_cc": {"battery": (30.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True,
                                  "guard_offpeak": True, "solar_shift": True, "night_charge": True, "charge_cap": True,
                                  "label": "LEO final design, 3 x 30 kWh, charging held under the rating"},
@@ -578,10 +597,20 @@ def outage_fraction(day_ts: pd.DatetimeIndex, hh: pd.DataFrame, events: list[tup
     return out
 
 
+def resolve_config(cfg: dict, transformer_kva: float) -> dict:
+    """battery_per_100kva (round 7): the block is sized to the DT, at that many kWh and kW per phase for every
+    100 kVA of rating (the final design's 60 kWh + 15 kW per phase on 100 kVA), times battery_size if given."""
+    if not cfg.get("battery_per_100kva"):
+        return cfg
+    k = transformer_kva / 100.0 * cfg.get("battery_size", 1.0)
+    cap, power = cfg["battery_per_100kva"]
+    return {**cfg, "battery": (round(cap * k, 2), round(power * k, 3))}
+
+
 def run_task(task: tuple[str, int]) -> list[dict]:
     config_name, week_idx = task
-    cfg = CONFIGS[config_name]
     sc, feeder, hh = W["scenario"], W["feeder"], W["hh"]
+    cfg = resolve_config(CONFIGS[config_name], sc["neighbourhood"]["transformer_kva"])
     nb = sc["neighbourhood"]
     v_lim = nb["v_limit_pct"] / 100.0
     rating_kva_phase = nb["transformer_kva"] / 3.0
@@ -1209,7 +1238,7 @@ def main() -> None:
             rows.extend(res)
             print(f"  [{n}/{len(tasks)}] {res[0]['config']} week of {res[0]['day']} "
                   f"({time.perf_counter()-t0:.0f}s)", flush=True)
-    configs = {c: CONFIGS[c] for c in args.configs}
+    configs = {c: resolve_config(CONFIGS[c], W["scenario"]["neighbourhood"]["transformer_kva"]) for c in args.configs}
     prev = Path(f"eval/results/{args.sweep_id}.json")
     if args.append and prev.exists():
         old = json.loads(prev.read_text())

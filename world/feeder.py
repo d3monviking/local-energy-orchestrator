@@ -207,11 +207,15 @@ def attach_households(
     which case the existing node is reused. Splitting a tree edge keeps
     the graph a tree.
     """
-    if len(buildings) < n_households:
-        raise ValueError(
-            f"OSM extract has only {len(buildings)} buildings, need {n_households}"
-        )
-    chosen = buildings.sample(n=n_households, random_state=rng.randint(0, 2**31))
+    if len(buildings) >= n_households:
+        chosen = buildings.sample(n=n_households, random_state=rng.randint(0, 2**31))
+    else:
+        # More homes than buildings in the extract (round 7: a 250 kVA urban DT or a stressed 100 kVA one): the
+        # buildings are multi-storey, so homes are spread over them as evenly as possible, each with its own
+        # service drop from the same pole. Worlds with no more homes than buildings are unchanged.
+        reps = -(-n_households // len(buildings))
+        order = buildings.sample(frac=1.0, random_state=rng.randint(0, 2**31))
+        chosen = pd.concat([order] * reps).iloc[:n_households]
     centroids = _centroids(chosen.geometry)
 
     lat0 = np.mean([_node_point(tree, n).y for n in tree.nodes])
@@ -401,8 +405,11 @@ def build_household_registry(
 
 
 def build_bus_line_tables(
-    tree: nx.Graph, root, neighbourhood_id: str, conductor_type: dict
+    tree: nx.Graph, root, neighbourhood_id: str, conductor_type: dict, lt_circuits: float = 1.0
 ) -> tuple["pd.DataFrame", "pd.DataFrame"]:
+    """lt_circuits (round 7): a DT above 100 kVA feeds several outgoing LT circuits, one per 100 kVA of rating. The
+    street layout has one backbone, so the circuits are modelled as parallel runs along it: backbone resistance and
+    reactance divided by lt_circuits, ampacity multiplied. Service drops are unchanged. 1.0 (<= 100 kVA) = unchanged."""
     parent = {root: None}
     order = list(nx.bfs_tree(tree, root))
     for node in order:
@@ -427,6 +434,7 @@ def build_bus_line_tables(
     for u, v, data in tree.edges(data=True):
         ctype = conductor_type[frozenset((u, v))]
         lib = CONDUCTOR_LIBRARY[ctype]
+        k = 1.0 if data.get("is_service_drop") else lt_circuits
         # from_bus is always the parent side, to_bus the child side.
         from_bus, to_bus = (u, v) if parent.get(v) == u else (v, u)
         prefix = "SVC" if data.get("is_service_drop") else "LN"
@@ -436,9 +444,9 @@ def build_bus_line_tables(
             "to_bus": str(to_bus),
             "length_m": data["length"],
             "conductor_type": ctype,
-            "r_ohm_per_km": lib["r_ohm_per_km"],
-            "x_ohm_per_km": lib["x_ohm_per_km"],
-            "ampacity_a": lib["ampacity_a"],
+            "r_ohm_per_km": lib["r_ohm_per_km"] / k,
+            "x_ohm_per_km": lib["x_ohm_per_km"] / k,
+            "ampacity_a": lib["ampacity_a"] * k,
         })
     line_df = pd.DataFrame(line_rows)
     return bus_df, line_df
@@ -486,7 +494,8 @@ def build_feeder(
     conductor_type = classify_conductors(tree, root, load_by_bus)
 
     neighbourhood = scenario["neighbourhood"]
-    bus_df, line_df = build_bus_line_tables(tree, root, neighbourhood["dt_id"], conductor_type)
+    lt_circuits = max(1.0, float(neighbourhood.get("transformer_kva", 100)) / 100.0)
+    bus_df, line_df = build_bus_line_tables(tree, root, neighbourhood["dt_id"], conductor_type, lt_circuits)
 
     household_df = household_df.merge(
         pd.Series(phase_of, name="phase").rename_axis("bus_id").reset_index(),

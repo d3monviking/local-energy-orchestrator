@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 
 const RUN_TEXT: Record<string, string> = {
   normal:
-    "The year's peak-demand day (27 Apr) with LEO running: forecast the evening before; a forecast peak day, so the battery plainly shaves the evening peak instead of following prices; plan approved; smart plugs move pumps, washers and EVs to a midday solar slot; SMS offers for any evening load still above the rating; live correction on the day; and whatever LEO can't fix sent to the DISCOM.",
+    "The year's peak-demand day (27 Apr) with LEO running: forecast the evening before; a forecast peak day, so the battery plainly shaves the evening peak instead of following prices, and its charging still never pushes a phase over its rating; plan approved; smart plugs move pumps, washers and EVs to a midday solar slot; SMS offers for any evening load still above the rating; live correction on the day; and whatever LEO can't fix sent to the DISCOM.",
   baseline:
     "The exact same day and households with LEO switched off — no battery, no DR. Compare it with 'with LEO' to see what LEO actually changed.",
   load_shedding:

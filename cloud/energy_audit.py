@@ -5,7 +5,12 @@ metered DT: the energy fed to the LT network, phase by phase, every 15 minutes. 
 metered, in which only 40% of them are audited". The DISCOM supplies each consumer's billed energy for a period
 (billed_energy); LEO compares, per phase and for the whole DT, and keeps the result (energy_audit).
 
-    unaccounted = CT energy - (billed import - billed export)        loss % = unaccounted / CT energy
+    unaccounted = CT energy - (billed import - billed export)
+    loss %      = unaccounted / (CT energy + billed export)
+
+The denominator is all the energy delivered into the LT network: what came through the DT plus what rooftop solar
+exported into it. Dividing by the CT's net energy alone overstates the loss wherever homes export (round 6: 44% instead
+of 16% on a 25%-rooftop-solar DT with 12.8% hidden load), since export shrinks the net input but not the unbilled load.
 
 The unaccounted energy is technical loss on the LT network plus energy nobody is billed for (hooking, bypassed or
 faulty meters, load beyond what was assessed). LEO cannot tell which house; it can say which phase, how much, at what
@@ -80,16 +85,17 @@ def ct_energy(conn, nb: str, start: date, end: date) -> dict:
 def billed(conn, nb: str, start: date, end: date) -> dict:
     """Per phase: net billed kWh for the period, consumers billed, consumers on the register."""
     with conn.cursor() as cur:
-        cur.execute("""SELECT h.phase::text, count(*), count(b.household_id), coalesce(sum(b.import_kwh - b.export_kwh), 0)
+        cur.execute("""SELECT h.phase::text, count(*), count(b.household_id), coalesce(sum(b.import_kwh - b.export_kwh), 0),
+                              coalesce(sum(b.export_kwh), 0)
                        FROM household h JOIN bus u ON u.id = h.bus_id LEFT JOIN billed_energy b
                          ON b.household_id = h.id AND b.period_start = %s AND b.period_end = %s
                        WHERE u.neighbourhood_id = %s
                        GROUP BY h.phase""", (start, end, nb))
         rows = cur.fetchall()
     conn.rollback()
-    out = {p: {"kwh": 0.0, "consumers": 0, "billed": 0} for p in PHASES}
-    for ph, n, nb, kwh in rows:
-        out[ph] = {"kwh": float(kwh), "consumers": n, "billed": nb}
+    out = {p: {"kwh": 0.0, "export_kwh": 0.0, "consumers": 0, "billed": 0} for p in PHASES}
+    for ph, n, nb, kwh, exp in rows:
+        out[ph] = {"kwh": float(kwh), "export_kwh": float(exp), "consumers": n, "billed": nb}
     return out
 
 
@@ -100,17 +106,20 @@ def compare(ct: dict, bill: dict) -> dict:
         cov = ct[p]["coverage"]
         inp = ct[p]["kwh"] / cov if cov > 0 else 0.0
         bc = bill[p]["billed"] / bill[p]["consumers"] if bill[p]["consumers"] else 0.0
-        rows[p] = {"input_kwh": inp, "billed_kwh": bill[p]["kwh"], "ct_coverage": cov, "billed_coverage": bc,
+        rows[p] = {"input_kwh": inp, "billed_kwh": bill[p]["kwh"], "export_kwh": bill[p].get("export_kwh", 0.0),
+                   "ct_coverage": cov, "billed_coverage": bc,
                    "by_hour_kwh": ct[p]["by_hour_kwh"]}
     tot_in = sum(r["input_kwh"] for r in rows.values())
     tot_cons = sum(bill[p]["consumers"] for p in PHASES)
     rows["ALL"] = {"input_kwh": tot_in, "billed_kwh": sum(bill[p]["kwh"] for p in PHASES),
+                   "export_kwh": sum(bill[p].get("export_kwh", 0.0) for p in PHASES),
                    "ct_coverage": min(r["ct_coverage"] for r in rows.values() if "ct_coverage" in r),
                    "billed_coverage": sum(bill[p]["billed"] for p in PHASES) / tot_cons if tot_cons else 0.0,
                    "by_hour_kwh": [sum(rows[p]["by_hour_kwh"][h] for p in PHASES) for h in range(24)]}
     for r in rows.values():
         r["unaccounted_kwh"] = r["input_kwh"] - r["billed_kwh"]
-        r["loss_pct"] = 100.0 * r["unaccounted_kwh"] / r["input_kwh"] if r["input_kwh"] > 0 else 0.0
+        delivered = r["input_kwh"] + r["export_kwh"]
+        r["loss_pct"] = 100.0 * r["unaccounted_kwh"] / delivered if delivered > 0 else 0.0
     return rows
 
 
