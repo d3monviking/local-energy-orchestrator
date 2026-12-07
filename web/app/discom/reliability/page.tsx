@@ -14,6 +14,7 @@ type Outage = {
   essential_supply: {
     islanded: boolean; blocked_by_line_clear: boolean; homes: number | null; cap_w: number | null; start: string | null;
     end: string | null; end_reason: string | null; customer_hours: number | null; energy_kwh: number | null;
+    limit_w_by_phase?: Record<string, number> | null;
   } | null;
 };
 type Reliability = { n_outages: number; notices: { ts: string; scheduled_start?: string; scheduled_end?: string; reason?: string }[]; outages: Outage[] };
@@ -73,7 +74,9 @@ export default function Reliability() {
                 value={o.essential_supply.islanded ? String(o.essential_supply.homes ?? 0) : "None"}
                 tone={o.essential_supply.islanded ? "ok" : "warn"}
                 sub={o.essential_supply.islanded
-                  ? `${o.essential_supply.cap_w ?? 150} W each (lights, fans, phones)` +
+                  ? (o.essential_supply.limit_w_by_phase && Object.keys(o.essential_supply.limit_w_by_phase).length
+                      ? `${Math.round(Math.min(...Object.values(o.essential_supply.limit_w_by_phase)))}–${Math.round(Math.max(...Object.values(o.essential_supply.limit_w_by_phase)))} W each (cap ${o.essential_supply.cap_w ?? 150} W)`
+                      : `${o.essential_supply.cap_w ?? 150} W each (lights, fans, phones)`) +
                     (o.essential_supply.customer_hours != null ? ` · ${o.essential_supply.customer_hours.toFixed(0)} home-hours` : "") +
                     (o.essential_supply.end_reason === "battery at its backup floor" ? " · until the batteries ran low" : "")
                   : "Not islanded: a line clearance was in force"} />

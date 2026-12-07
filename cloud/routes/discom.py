@@ -419,6 +419,8 @@ async def reliability(run_id: str) -> dict:
                 "blocked_by_line_clear": i_blocked is not None,
                 "homes": _j((i_start or i_blocked)["payload"]).get("homes"),
                 "cap_w": _j(i_start["payload"]).get("cap_w") if i_start else None,
+                # what each phase's homes were actually held to at the start (less than cap_w if the batteries were low)
+                "limit_w_by_phase": _j(i_start["payload"]).get("limit_w_by_phase") if i_start else None,
                 "start": i_start["ts"].isoformat() if i_start else None,
                 "end": i_end["ts"].isoformat() if i_end else None,
                 "end_reason": _j(i_end["payload"]).get("reason") if i_end else None,

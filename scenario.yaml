@@ -1,4 +1,4 @@
-# THE DEMO WORLD (2026-12-06): the calibrated peri-urban world the headline figures use (scenario_calibrated_r3.yaml,
+# THE DEMO WORLD (2026-12-06; hidden load re-set 2026-12-08, round 7): the calibrated peri-urban world the headline figures use (scenario_calibrated_r3.yaml,
 # docs/results_r5.md) with one change: 25% of homes have rooftop solar instead of 0.5% (the results' pv25 variant,
 # eval/scenarios_r3/r3_peri_pv25.yaml), so the recording can show solar homes paid Rs 2/unit and a midday-surplus day.
 # Everything else (appliance mix with washers and EVs, pump habits, unrecorded load, the final design's 30% smart-plug
@@ -34,7 +34,7 @@ households:
   # load added without a diversity check: CEA O&M guidelines p.30). A FITTED
   # ASSUMPTION: nothing published measures it. Set so the modelled baseline
   # failure rate sits near BESCOM's reported 6.5-8%.
-  unrecorded_load_frac: 0.146  # FITTED round 3 on the sweep baseline (fit_peri_*): 0.135: 3.75%, 0.143: 5.66%, 0.151: 8.62%/yr; target BESCOM Hosakote 6.55%
+  unrecorded_load_frac: 0.0195  # round 7 (2026-12-08): set so BESCOM's 12.79% Hoskote T&D loss is all unbilled load (a ceiling; eval/lossfit.py); was 0.146, fitted to the failure rate (~52% of DT energy hidden). = eval/scenarios_r7/r7_peri100_L100_pv25.yaml
   # Sump-to-overhead-tank pump (owner's research 2026-12-03, Bengaluru installer guides): 0.5-1 HP,
   # about 15-35 min a run (1,000 L tank at ~32 L/min), twice a day; ~0.5-0.75 kWh/day.
   # Start times ASSUMPTION (no measured timing found): morning 05:30-08:30, evening 17:00-20:30 IST, per home.

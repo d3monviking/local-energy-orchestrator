@@ -121,8 +121,10 @@ def _essential(f, lang) -> str:
     if not w:
         return ""
     if lang == "en":
-        return f" Essential power from LEO: lights, fans, phones (max {float(w):.0f} W)."
-    return f" LEO ಅಗತ್ಯ ವಿದ್ಯುತ್: ದೀಪ, ಫ್ಯಾನ್, ಫೋನ್ ({float(w):.0f} W ವರೆಗೆ)."
+        what = "lights, fans, phones" if float(w) >= 100 else "a light and phone charging"
+        return f" Essential power from LEO: {what} (max {float(w):.0f} W)."
+    what = "ದೀಪ, ಫ್ಯಾನ್, ಫೋನ್" if float(w) >= 100 else "ದೀಪ, ಫೋನ್ ಚಾರ್ಜ್"
+    return f" LEO ಅಗತ್ಯ ವಿದ್ಯುತ್: {what} ({float(w):.0f} W ವರೆಗೆ)."
 
 
 def _island_end(f, at, lang):

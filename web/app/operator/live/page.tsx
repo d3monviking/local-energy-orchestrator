@@ -25,7 +25,8 @@ type DispatchRow = { block_id: string; ts_end: string; setpoint_kw: number; actu
 type Outage = {
   start: string; end: string | null; duration_min: number | null; planned: boolean; premises_on_backup: number;
   essential_supply: { islanded: boolean; blocked_by_line_clear: boolean; homes: number | null; cap_w: number | null;
-    end: string | null; end_reason: string | null; customer_hours: number | null; energy_kwh: number | null } | null;
+    end: string | null; end_reason: string | null; customer_hours: number | null; energy_kwh: number | null;
+    limit_w_by_phase?: Record<string, number> | null } | null;
 };
 type SensorRow = { sensor_id: string; ts_end: string; voltage_v: number | null; supply_present: boolean };
 
@@ -108,6 +109,9 @@ export default function LiveOperations() {
         <>
           {outages.map((o, i) => {
             const es = o.essential_supply;
+            const lims = Object.values(es?.limit_w_by_phase ?? {});
+            const limText = lims.length ? (Math.min(...lims) === Math.max(...lims) ? `${Math.round(lims[0])} W` : `${Math.round(Math.min(...lims))}–${Math.round(Math.max(...lims))} W`) : `${es?.cap_w ?? 150} W`;
+            const short = lims.length > 0 && Math.min(...lims) < (es?.cap_w ?? 150) - 1;
             const live = replay.simMs != null && replay.simMs >= ms(o.start) && (o.end == null || replay.simMs < ms(o.end));
             return (
               <section key={i} aria-label="Outage" className="mt-8 rounded-lg border border-[var(--leo-border)] px-5 py-4"
@@ -120,14 +124,14 @@ export default function LiveOperations() {
                   <div><dt className="text-[var(--leo-text-dim)]">Homes on essential supply</dt>
                     <dd className="text-xl font-semibold tabular-nums" style={{ color: es?.islanded ? "var(--leo-ok)" : "var(--leo-warn)" }}>
                       {es?.islanded ? es.homes : es?.blocked_by_line_clear ? "0" : "—"}</dd></div>
-                  <div><dt className="text-[var(--leo-text-dim)]">Limit per home</dt><dd className="text-xl font-semibold tabular-nums">{es?.islanded ? `${es.cap_w ?? 150} W` : "—"}</dd></div>
+                  <div><dt className="text-[var(--leo-text-dim)]">Limit per home</dt><dd className="text-xl font-semibold tabular-nums">{es?.islanded ? limText : "—"}</dd></div>
                   <div><dt className="text-[var(--leo-text-dim)]">Home-hours supplied</dt><dd className="text-xl font-semibold tabular-nums">{es?.customer_hours != null ? es.customer_hours.toFixed(0) : live ? "…" : "—"}</dd></div>
                 </dl>
                 <p className="mt-3 text-sm text-[var(--leo-text-dim)]">
                   {es?.blocked_by_line_clear
                     ? "A BESCOM line clearance was in force, so LEO did not run the network from its batteries; only the critical premises' own backup circuit stayed on."
                     : es?.islanded
-                      ? `Every home's smart meter is held to ${es.cap_w ?? 150} W (lights, fans, phone charging) and the batteries run the LT network until the grid returns${es.end_reason === "battery at its backup floor" ? ", or, as here, until they ran low" : ""}. Battery charge below shows the drain.`
+                      ? `Every home's smart meter is held to ${limText}${short ? `, less than the full ${es.cap_w ?? 150} W because the batteries had already spent most of their charge on the evening peak (an announced cut gives LEO time to charge up first)` : " (lights, fans, phone charging)"}, and the batteries run the LT network until the grid returns${es.end_reason === "battery at its backup floor" ? ", or, as here, until they ran low" : ""}. Battery charge below shows the drain.`
                       : "Critical premises were kept on their backup circuit."}
                 </p>
               </section>

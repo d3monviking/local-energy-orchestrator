@@ -96,7 +96,16 @@ def plan_alert(conn, run_id: str, run_start, ev: dict):
             isl = cur.fetchone()
         fields = {"expected_end": p.get("expected_end"), "planned": p.get("cause") == "load_shedding"}
         if isl:
-            fields["essential_w"] = (isl[0] or {}).get("cap_w", 150)
+            # Each home hears its own phase's limit: after an evening peak the batteries may have little left, and the
+            # message must not promise more than the meter allows.
+            ip = isl[0] or {}
+            cap, by_phase = ip.get("cap_w", 150), ip.get("limit_w_by_phase") or {}
+            homes = [h for h, _ in resolve_audience(conn, audience)]
+            with conn.cursor() as cur:
+                cur.execute("SELECT id, phase::text FROM household WHERE id = ANY(%s)", (homes,))
+                phase = dict(cur.fetchall())
+            fields["per_household"] = {h: {"essential_w": by_phase.get(phase.get(h), cap)} for h in homes
+                                       if by_phase.get(phase.get(h), cap) >= 10}
         return (audience, kind, fields, ts) if audience else None
     if kind == "island_end":
         # Only when the batteries ran out before the grid came back (grid return is its own message).
