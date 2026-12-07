@@ -46,7 +46,9 @@ _pool: asyncpg.Pool | None = None
 
 async def open_pool() -> None:
     global _pool
-    _pool = await asyncpg.create_pool(DB_DSN, min_size=1, max_size=5)
+    # No prepared-statement cache: the hosted database sits behind a connection pooler,
+    # and deploy/push_db.sh recreates every table, which leaves cached plans invalid.
+    _pool = await asyncpg.create_pool(DB_DSN, min_size=1, max_size=5, statement_cache_size=0)
 
 
 async def close_pool() -> None:

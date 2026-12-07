@@ -11,7 +11,8 @@
       },
       "env": {
         "EXPO_PUBLIC_SHARED_REPLAY": "0",
-        "EXPO_PUBLIC_READ_ONLY": "1"
+        "EXPO_PUBLIC_READ_ONLY": "1",
+        "EXPO_PUBLIC_API_URL": "https://leo-api-0ewp.onrender.com"
       }
     }
   }
