@@ -32,7 +32,7 @@ The Y phase turns red: **112%** of its rating. Scrub slowly through 18:00–20:0
 
 **Narration:**
 > This is 27 April, the hottest, busiest day of the year, recorded without LEO. At a quarter to seven the busiest phase
-> is at 112% of its rating, and it stays over the rating for about two hours.
+> is at 112% of its rating, and it stays over the rating for more than three hours.
 
 **Screen:** Switch to **With LEO**, same moment, 18:45. The phase is green at **68%** or below. Scrub through the evening:
 it never goes red.
@@ -52,7 +52,7 @@ the charge and discharge schedule, "charging held below 90% of the rating", the 
 > None of this is a reaction at the last minute. The evening before, LEO forecast tomorrow's load for each phase. It saw
 > a peak day coming, so it planned to keep the battery for the evening peak and hold its own charging below 90% of the
 > rating, so charging never overloads the transformer either. The operator reviews the plan and approves it. On the day,
-> the gateway runs it and corrects it every 15 minutes against what the meters actually see.
+> the gateway follows it, and only steps off it, a little and with a logged reason, if the load drifts far from the forecast.
 
 ---
 

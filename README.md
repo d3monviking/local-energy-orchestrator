@@ -93,7 +93,7 @@ LEO is the **missing coordination layer between the DISCOM's feeder-level system
 
 ## How it works
 
-LEO plans a day ahead (because household data is a day late) and corrects live from its own sensors.
+LEO plans a day ahead (because household data is a day late). On the day, the edge gateway follows the approved plan and checks it against its own sensors, stepping off it only when the plan is no longer sound.
 
 | When | Step | What happens |
 |---|---|---|
@@ -101,7 +101,7 @@ LEO plans a day ahead (because household data is a day late) and corrects live f
 | D-1, 19:30 | **Model the network** | Three-phase power flow on the forecast: which bus, which hour, how far out of limits, and the safe charge/discharge limit for each battery |
 | D-1, 19:30 | **Plan storage and DR** | Fill each block from midday solar, spread its energy over the evening peak; move enrolled pumps into the solar window; on the year's most stressed days, call an automated AC event and send SMS offers |
 | D-1, 23:30 | **Operator approves** | In the console, where every action carries its reason. Nothing runs until approved. |
-| Day D, every 15 min | **Live correction** | Re-solve battery setpoints from the busbar sensors; absorb midday overvoltage; on a load-shedding notice enter Pre-outage; on grid loss run the backup circuit |
+| Day D, every 15 min | **Follow the plan** | Run the approved battery schedule; check it against the busbar sensors, and only when the load is more than 20% (or 4 kW) off the forecast, or the battery's charge no longer fits the rest of the plan, move each setpoint a bounded step (at most half the block's power) toward a re-solve, logging why. Safety rules (voltage limits, pre-outage reserve, pack limits) override. On a load-shedding notice enter Pre-outage; on grid loss run the backup circuit and island the LV network |
 | Day D | **Escalate** | Problems LEO can't fix locally (e.g. undervoltage on long lines) become structured recommendations to the DISCOM, such as a tap change |
 | D+1 | **Settle** | When meter data arrives, verify reductions against IPMVP baselines and a random holdout; pay DR first, then the household pool |
 
@@ -111,7 +111,7 @@ LEO plans a day ahead (because household data is a day late) and corrects live f
 |---|---|---|
 | Forecasting | LightGBM quantile model, latency-respecting features; pvlib with clear-sky calibration for invisible rooftop PV | Held-out evening-peak error 1.9% (MAPE); actual load exceeded P90 only 5.1% of the time |
 | Network | pandapower unbalanced three-phase power flow on a feeder built from the real OpenStreetMap street grid | A battery action never creates a violation of its own |
-| Battery planning | Water-filling peak shave, the same solver day-ahead and every 15 minutes; a convex reference-trajectory (IRT) planner after Huang et al. is implemented as the upgrade path | Energy goes to the highest-load intervals, so the battery never empties before the peak |
+| Battery planning | Water-filling peak shave for the day-ahead plan, which the gateway follows; the same solver gives the bounded live adjustment when the plan stops being sound; a convex reference-trajectory (IRT) planner after Huang et al. is implemented as the upgrade path | Energy goes to the highest-load intervals, so the battery never empties before the peak |
 | Demand response | Automated pump shifting (daily) and AC cycling (stress days, ₹75/home/event); SMS offers chosen by a **contextual bandit** (disjoint LinUCB) at ₹0/25/50/100 | Reliable kW where the regulation values it; pays real money only where it buys a real cut |
 | Outages | Sensor-pattern fault classification; inverters anti-island (IEC 62116); backup by priority (health > water > livelihood); staggered re-transfer | Critical premises stay up; no cold-load surge on restoration |
 | Settlement | IPMVP Option C baselines, 10% random holdout, payouts sized from realised revenue, never negative | Defensible to an independent verification agency; no blockchain, no penalties |
@@ -132,7 +132,7 @@ The operator commands only assets it owns, and everything that must keep working
 | Tier | Runs | Talks over |
 |---|---|---|
 | **Field** | Sensors, current transformers, 3 hybrid inverters + battery packs, premise meters, smart plugs / IR blasters | LoRaWAN, Modbus TCP/RTU (SunSpec) |
-| **Edge gateway** (offline-capable) | Live correction, outage detection, backup allocation, local plan execution | MQTT, Modbus |
+| **Edge gateway** (offline-capable) | Executes the approved plan with bounded live adjustment, outage detection, backup allocation and islanding | MQTT, Modbus |
 | **Operator cloud** | Forecast training, day-ahead planning, DR engine, settlement, recommendations, consoles | REST, SMS gateway, meter-data exchange (MDMS / India Energy Stack) |
 
 <p align="center">
@@ -167,13 +167,13 @@ Recommendations are stored today as structured JSON (recommendation ID, DT, phas
 
 The whole system runs locally with one `docker compose up`: mock field devices, the edge gateway, the operator cloud and the web consoles, against a **closed-loop simulator**. All models execute for real; the consoles replay recorded runs from Postgres.
 
-Every LEO decision in a recorded run is made by the running edge gateway (`gateway/service.py`), not by the simulator. The simulator (`sim/loop.py`) owns the truth: loads, PV, outages, the three-phase power flow and fuse trips. The gateway sees that world only through real interfaces (`sim/field.py`). Sensor uplinks, including the busbar CT, and power-fail/restore events arrive over MQTT. It commands the inverters and the backup premise meters over Modbus. A DISCOM notice reaches it over REST. The clock is stepped in lockstep: the simulator publishes, jumps the clock, waits for the gateway's `leo/gateway/ack`, then advances the inverter physics. Baselines run the gateway in shadow mode, where it ingests but does not command. The gateway's live controller (`gateway/controller.py`) is the same code the year-long sweep (`eval/sweep.py`) uses, so the recorded demo and the headline numbers come from one engine. The day-ahead plan runs the final design (`gateway/orchestrator/design.py`, sweep config `leo_60_15_pxgd_sun_nc_cc`): IEX price-aware with the rating guard on ordinary days, plain peak shave on forecast peak days, charging never above a phase's rating on any day, night charging when the night is cheaper. In an outage the gateway islands the LV network: critical premises on their backup circuit first, then every other home's smart meter held to 150 W (lights, fans, phones) until the grid returns or the batteries reach their backup floor; a BESCOM line clearance (`POST /api/discom/line-clear`) blocks islanding until it is returned (`contracts/migrations/008_a_islanding.sql`). The plan's price tilt and limits reach the gateway with the approved plan (`contracts/migrations/007_a_plan_controls.sql`). Settlement pays solar homes Rs 2 per rooftop kWh the battery absorbed; Stream 1 is off and plug homes are not paid.
+Every LEO decision in a recorded run is made by the running edge gateway (`gateway/service.py`), not by the simulator. The simulator (`sim/loop.py`) owns the truth: loads, PV, outages, the three-phase power flow and fuse trips. The gateway sees that world only through real interfaces (`sim/field.py`). Sensor uplinks, including the busbar CT, and power-fail/restore events arrive over MQTT. It commands the inverters and the backup premise meters over Modbus. A DISCOM notice reaches it over REST. The clock is stepped in lockstep: the simulator publishes, jumps the clock, waits for the gateway's `leo/gateway/ack`, then advances the inverter physics. Baselines run the gateway in shadow mode, where it ingests but does not command. The gateway's live controller (`gateway/controller.py`) is the same code the year-long sweep (`eval/sweep.py`) uses, so the recorded demo and the headline numbers come from one engine. The day-ahead plan runs the final design (`gateway/orchestrator/design.py`, sweep config `r7_fix`): IEX price-aware with the rating guard on ordinary days, plain peak shave on forecast peak days, charging held below 90% of a phase's rating on every day, and night charging for what midday can't take or when the night is cheaper. The gateway runs it under the `hybrid` policy (`gateway/controller.py`, chosen in `docs/battery_plan_vs_live.md`): follow the approved schedule, deviate by a bounded, logged step only when the plan is no longer sound. In an outage the gateway islands the LV network: critical premises on their backup circuit first, then every other home's smart meter held to 150 W (lights, fans, phones) until the grid returns or the batteries reach their backup floor; a BESCOM line clearance (`POST /api/discom/line-clear`) blocks islanding until it is returned (`contracts/migrations/008_a_islanding.sql`). The plan's price tilt and limits reach the gateway with the approved plan (`contracts/migrations/007_a_plan_controls.sql`). Settlement pays solar homes Rs 2 per rooftop kWh the battery absorbed; Stream 1 is off and plug homes are not paid.
 
 ### Recorded scenarios
 
 | Recording | What it shows |
 |---|---|
-| **Peak day, 27 Apr** — with and without LEO | An overloaded transformer (100 kVA, 180 homes) on the year's highest-demand day: without LEO its busiest phase reaches 112% of its rating and is over it for two hours in the evening; with LEO it never goes above 68%. Forecast, plan (a forecast peak day, so plain peak shave, charging held below 90% of the rating), smart-plug shift to midday, DR offers, settlement next morning |
+| **Peak day, 27 Apr** — with and without LEO | An overloaded transformer (100 kVA, 180 homes) on the year's highest-demand day: without LEO its busiest phase reaches 112% of its rating and is over it for 3¼ hours; with LEO it never goes above 68%. Forecast, plan (a forecast peak day, so plain peak shave, charging held below 90% of the rating), smart-plug shift to midday, DR offers, settlement next morning |
 | **Announced load shedding** | DISCOM notice at 14:00 → Pre-outage (batteries charged up, every home texted) → cut 19:40–21:10 → backup for 6 critical premises, and the batteries run the LV network: the other 174 homes held to 150 W each by their smart meters for the whole cut (blocked while BESCOM holds a line clearance) → staggered restoration |
 | **Unplanned outage** | Upstream fault at 19:40 with no warning: detection from sensors, backup for the 6 critical premises from the charge left after the evening peak; what remains is shared as essential power (about 100 W per home on one phase, under 20 W on another, none on the third) |
 | **Sunny surplus day, 11 Feb** — with and without LEO | The year's biggest rooftop export: batteries store it at midday (solar homes paid Rs 2/kWh) and give it back in the evening. The reverse flow through the DT at midday falls from 121% of the rating to 105%: still over it on the worst phase |
@@ -191,19 +191,39 @@ The recorded world (`scenario.yaml`) is round 7's overloaded peri-urban DT (`eva
 | **What LEO predicted** | Forecast vs actual transformer loading; one card per predicted event with when, why, LEO's response and the outcome |
 | **What LEO did, and why** | Time-ordered action log, each entry with its reason; click to jump the replay |
 | **Plan review** | The 23:30 decision: per-phase charts (forecast band, load after plan, battery in/out, rating), expected outcome table, demand response in the plan; **approve, reject with a reason, or withdraw**, with a decision history |
-| **Live** | Battery charge and far-end voltage per phase through the day; live corrections grouped into episodes |
+| **Live** | Battery charge and far-end voltage per phase through the day; the outage card (grid lost, premises on backup, homes on essential supply); any departures from the plan, grouped into episodes with their reasons |
 | **DR events** | Automated pump/AC programmes and SMS offers: messaged, accepted, held back, verified saving |
 | **Settlement** | Daily payouts by stream with the share of claims funded, grouped by household |
 | **Members** | Household registry with phase, solar, business and critical-premise filters |
 
-### DISCOM dashboard (`/discom`) and citizen app (`/citizen`)
+### DISCOM dashboard (`/discom`) and household app (Android)
 
 | App | What it does |
 |---|---|
-| **DISCOM — Action queue** | Recommendations (tap-change raise, review inverter settings, outage scope) with window, phase, evidence and JSON; open → acknowledged → dispatched → resolved |
+| **DISCOM — Overview** | Transformer loading through the day with and without LEO, hours over the rating, ageing (equivalent hours, hot-spot peak) and the day-ahead forecast |
+| **DISCOM — Action queue** | What LEO can't fix locally, as recommendations with window, phase, evidence and JSON: tap-change raise, review inverter settings, outage scope, rebalance a recurring phase imbalance, and the **energy audit** (energy the busbar CTs measured into the neighbourhood against what BESCOM billed its homes; above 15% unaccounted, an "inspect for losses or theft" card). open → acknowledged → dispatched → resolved |
+| **DISCOM — Reliability** | Each outage: how it was detected, duration, critical premises kept on backup and minutes served, homes on essential supply, restoration order; announcing a planned cut; **line clearance** (while held, LEO will not island the network) |
 | **DISCOM — Reporting, Impact & economics** | Verified flexibility against the holdout, DFPO progress, results for every configuration, deal zone, sensitivity and the assumptions register |
-| **Citizen app** | Earnings and latest offer in plain language, day-late usage clearly labelled, per-purpose consent, outage and community totals |
+| **Household app** (`mobile/`, Android, English / ಕನ್ನಡ) | Power status and tonight's forecast for the home's street; offers to accept or opt out of; wallet with "why this amount"; day-late usage clearly labelled; backup status in a cut; community battery and payouts; per-purpose consent. Follows the replay clock |
 | **SMS / IVR** | Offers and alerts through a mock SMS service (IVR designed, not built) so households without smartphones aren't excluded |
+
+### Fault tolerance (`docs/fault_tolerance.md`)
+
+Control never waits for the cloud, the internet, the database or the radio: the gateway keeps its plan and registry on disk, writes every record to its own disk first and delivers it later, in order and in effect exactly once. If the gateway goes quiet, the inverters' watchdog idles them and the operator console raises an alarm.
+
+| Fault | What happens |
+|---|---|
+| Cloud, database or internet down | Control continues; records queue on the gateway and drain when it is back |
+| Gateway killed | Resumes from its checkpoint |
+| Gateway disk corrupt, full or failing | The readable part is salvaged; writes fall back to bounded memory |
+| Inverters or meters unreachable, MQTT broker restart | Ticks still acknowledged, no readings invented; the gateway reconnects |
+| Radio sensors dead in a grid failure | The inverters' wired grid-present signal confirms the outage |
+| Planned cut posted while the gateway is offline | Pulled when it reconnects, and acknowledged |
+| Plan withdrawn by the operator | Batteries to 0 kW within ~5 s |
+| Junk or flooding messages, clock stepping back, late reports | Rejected, or handled (newest wins) |
+| DISCOM webhook down | Retried for up to 72 h |
+
+`tests/chaos/chaos.py` injects each of these into the running stack: 17 scenarios, 70 checks, all passing. Not yet covered: database backups, authentication on the endpoints and MQTT, detecting a silently wrong sensor or a stuck inverter.
 
 ### Technology stack
 
@@ -257,7 +277,7 @@ Other headline results for the recommended design:
 
 **Where storage matters and where DR matters:** automated DR alone cuts the evening peak by about 13 kW at very low capital cost; storage is what protects critical premises and the transformer; together they reach a 60.8 kW verified cut.
 
-**What LEO does not do:** it cannot prevent upstream faults or load shedding, only prepare for them and protect registered premises — homes not on the backup circuit still lose supply. It cannot fix voltage drop along long lines from the transformer end; that is escalated to the DISCOM. The results come from a synthetic world calibrated to public data and Indian pilots (simulated SMS acceptance is 23% against Tata Power-DDL's 56%, deliberately conservative; automated AC events deliver ≈0.08 kW per customer, inside the 0.03–0.16 kW measured by the BYPL/AEEE pilot). Field validation is the first step of the roadmap.
+**What LEO does not do:** it cannot prevent upstream faults or load shedding, only prepare for them: critical premises get full backup, every other home gets essential power (150 W) for as long as the batteries last, about 80–85% of outage hours a year, but not full supply. It cannot fix voltage drop along long lines from the transformer end; that is escalated to the DISCOM. The results come from a synthetic world calibrated to public data and Indian pilots (simulated SMS acceptance is 23% against Tata Power-DDL's 56%, deliberately conservative; automated AC events deliver ≈0.08 kW per customer, inside the 0.03–0.16 kW measured by the BYPL/AEEE pilot). Field validation is the first step of the roadmap.
 
 ---
 
@@ -365,9 +385,9 @@ Upfront cost ₹0, electricity bills unchanged, no penalties anywhere. For compa
 
 | | |
 |---|---|
-| **Built around day-late data** | Plans a day ahead from forecasts and corrects live only from six cheap sensors and the batteries' own CTs — engineered for India's AMISP reality |
+| **Built around day-late data** | Plans a day ahead from forecasts and checks the plan live only against six cheap sensors and the batteries' own CTs — engineered for India's AMISP reality |
 | **Per-phase everything** | Three single-phase second-life blocks, per-phase forecasts and safe limits — matched to unbalanced Indian LV networks |
-| **One solver for plan and live** | The operator approves what actually runs, and the battery can't run empty before the peak |
+| **The approved plan is what runs** | The gateway follows the operator's approved plan, deviating only by bounded, logged steps; the battery can't run empty before the peak |
 | **DR designed for the DFPO** | Buys kW where the regulation values it: automated devices for reliable kW, daily pump shifting for energy, a bandit that pays only where it buys a real cut |
 | **A deal, not a subsidy** | A two-part contract derived from the DISCOM's own avoided costs, with a computed deal zone to negotiate in |
 | **Honest settlement** | Payouts sized from realised revenue, random holdouts for causal verification, no blockchain, no penalties |
@@ -421,8 +441,7 @@ Go to <http://localhost:3000> and sign in with a prototype login:
 | Role | Username / password | Lands on |
 |---|---|---|
 | Operator | `operator` / `operator` | `/operator` — map, plan review, live, DR, settlement, members |
-| DISCOM | `discom` / `discom` | `/discom` — action queue, reporting, impact & economics |
-| Household | `household` / `household` | `/citizen` — a real household from the peak-day run |
+| DISCOM | `discom` / `discom` | `/discom` — overview, action queue, reliability, flexibility, impact & economics |
 
 ### 4. (Optional) Re-run the year-long evaluation
 
@@ -439,13 +458,13 @@ python -m eval.economics --sweep-id year      # prices the sweep with economics.
 .
 ├── world/          Simulated neighbourhood: OSM feeder, households, PV, weather, outages, IRT library
 ├── sim/            Closed-loop simulated world (loop.py) and its device side (field.py), stepped with the gateway
-├── gateway/        Edge gateway service (MQTT/Modbus): day-ahead forecast and plan, live correction, outage handling
+├── gateway/        Edge gateway service (MQTT/Modbus): day-ahead forecast and plan, plan execution, outage handling and islanding, durable outbox
 ├── cloud/          FastAPI API, DR engine (LinUCB), settlement, recommendations, explainability
 ├── mocks/          Mock field devices: Modbus batteries and meters, SMS service, India Energy Stack
 ├── contracts/      Database schema (ddl.sql), Modbus register map, MQTT topics, JSON schemas
 ├── eval/           Year-sampled sweep, reliability metrics and unit economics
 ├── tests/          pytest unit tests
-├── web/            Next.js app: operator console, DISCOM dashboard, citizen app
+├── web/            Next.js app: operator console, DISCOM dashboard
 ├── docs/
 │   ├── diagrams/   Architecture and results figures (Mermaid sources, SVG, PNG)
 │   └── writeup/    Submission document source and PDF
