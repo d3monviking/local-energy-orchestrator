@@ -336,7 +336,7 @@ BESCOM roughly breaks even in year one; its gain comes from its savings growing 
 
 ### Why a 12–14% target
 
-12% roughly covers the cost of capital at the regulators' 70:30 debt-equity norm with debt at 10.5–11.5% (SBI MCLR + 200 bp, CERC RE Tariff Regulations 2024; MCLR assumed). At 14% project IRR the equity return is about 18–21% pre-tax, matching the regulated 14% (KERC, CERC RE) to 15.5% (CERC Tariff Regulations 2024) post-tax return grossed up for 25.17% corporate tax. Indian C&I solar reports 12–18% equity returns.
+12% is our estimate of the blended cost of capital (not a regulator's figure): the regulators' 70:30 debt-equity norm, debt at 10.5–11.5% (SBI MCLR + 200 bp per the CERC RE Tariff Regulations 2024; MCLR assumed) and equity at their 14%, about 0.7 × 11% + 0.3 × 14% ≈ 12%. At 12% the equity return is only ~13–16% pre-tax, below the regulated return (`docs/results_r5.md` I.5), so 14% is the defensible hurdle: at 14% project IRR the equity return is about 18–21% pre-tax, matching the regulated 14% (KERC, CERC RE) to 15.5% (CERC Tariff Regulations 2024) post-tax return grossed up for 25.17% corporate tax. Indian C&I solar reports 12–18% equity returns.
 
 ### What households get
 
