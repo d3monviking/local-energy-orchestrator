@@ -81,6 +81,8 @@ def annual_physical(sweep: dict, prices: dict[str, list[float]] | None = None,
                   "trips", "trip_cust_min", "outage_cust_min", "shed_cust_min", "crit_out_min", "crit_served_min",
                   "backup_kwh", "absorbed_export_kwh", "export_kwh", "energy_served_kwh"):
             a[k] = a.get(k, 0.0) + m[k] * scale
+        for k in ("island_cust_min", "island_kwh"):          # islanded essential supply (configs with island_kw_home)
+            a[k] = a.get(k, 0.0) + m.get(k, 0.0) * scale
         for k in ("offers", "accepted", "verified_kwh", "incentive_rs", "rebound_kwh", "events",
                   "pump_shift_kwh", "solar_shift_kwh", "geyser_shift_kwh", "ac_curtail_kwh", "ac_paid_rs", "precool_kwh", "ac_rebound_kwh", "ac_events",
                   "ac_participants"):
@@ -329,6 +331,12 @@ def evaluate(cfg_name: str, cfg: dict, phys: dict, base: dict, A: dict, n_backup
         "critical_premise_availability_pct": 100 * phys["crit_served_min"] / phys["crit_out_min"] if phys["crit_out_min"] else None,
         "critical_premise_outage_hours_base": base["crit_out_min"] / 60.0,
         "critical_premise_outage_hours_served": phys["crit_served_min"] / 60.0,
+        # Every customer's outage hours (upstream faults, load shedding, fuse trips), and how many of them the islanded
+        # essential supply covered (0 unless the config islands): the problem statement's "outage hours" measure.
+        "customer_outage_hours_base": (base["outage_cust_min"] + base["trip_cust_min"]) / 60.0,
+        "customer_outage_hours": (phys["outage_cust_min"] + phys["trip_cust_min"]) / 60.0,
+        "customer_outage_hours_with_essential_supply": phys.get("island_cust_min", 0.0) / 60.0,
+        "island_kwh": phys.get("island_kwh", 0.0),
         "dt_life_years_base": d["dt_normal_life_hours"] / base["aging_hours"] / 1.0 if base["aging_hours"] else None,
         "dt_life_years": d["dt_normal_life_hours"] / phys["aging_hours"] if phys["aging_hours"] else None,
         "dt_failure_customer_hours_avoided": dt_outage_h_avoided * hh_n,

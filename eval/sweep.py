@@ -195,6 +195,41 @@ CONFIGS = {
     "leo_60_15_pxgd_sun_nc": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
                               "solar_shift": True, "night_charge": True,
                               "label": "LEO, pxgd + solar-hours shift + night charging when the night is cheaper"},
+    # Community islanding (2026-12-07): when the grid is down on a phase (upstream outage or load shedding), the block
+    # islands the DT's LV network and serves every home an essential supply, capped per home at island_kw_home (lights,
+    # fans, phone, TV; the cap enforced by the home's smart meter load limit), after the critical premises, down to the
+    # backup floor. Before an announced cut the block holds charge for it too.
+    "leo_60_15_pxgd_sun_nc_isl": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True,
+                                  "guard_offpeak": True, "solar_shift": True, "night_charge": True, "island_kw_home": 0.15,
+                                  "label": "LEO final design + islanded essential supply (150 W/home) in outages"},
+    "leo_60_15_pxgd_sun_nc_isl300": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True,
+                                     "guard_offpeak": True, "solar_shift": True, "night_charge": True, "island_kw_home": 0.30,
+                                     "label": "LEO final design + islanded essential supply (300 W/home) in outages"},
+    # charge_cap on the final design (round 6): on forecast peak days the guard is off, so midday charging was
+    # unlimited and on stressed DTs (midday load near the rating) it added overload; cc holds charging under the rating.
+    "leo_60_15_pxgd_sun_nc_cc": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True,
+                                 "guard_offpeak": True, "solar_shift": True, "night_charge": True, "charge_cap": True,
+                                 "label": "LEO final design, charging held under the rating every day"},
+    "leo_60_15_pxgd_sun_nc_isl_cc": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True,
+                                     "guard_offpeak": True, "solar_shift": True, "night_charge": True, "charge_cap": True,
+                                     "island_kw_home": 0.15,
+                                     "label": "LEO final design, charging capped, islanded essential supply (150 W/home)"},
+    "leo_60_15_pxgd_sun_nc_cc85": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True,
+                                   "guard_offpeak": True, "solar_shift": True, "night_charge": True, "charge_cap": 0.85,
+                                   "label": "LEO final design, charging held under 85% of the rating"},
+    "leo_60_15_pxgd_sun_nc_cc85nh": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True,
+                                     "guard_offpeak": True, "solar_shift": True, "night_charge": True, "charge_cap": 0.85,
+                                     "night_headroom": True,
+                                     "label": "LEO final design, charging under 85% of rating, the shortfall charged at night"},
+    "leo_30_15_pxgd_sun_nc_cc": {"battery": (30.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True,
+                                 "guard_offpeak": True, "solar_shift": True, "night_charge": True, "charge_cap": True,
+                                 "label": "LEO final design, 3 x 30 kWh, charging held under the rating"},
+    "leo_90_15_pxgd_sun_nc_cc": {"battery": (90.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True,
+                                 "guard_offpeak": True, "solar_shift": True, "night_charge": True, "charge_cap": True,
+                                 "label": "LEO final design, 3 x 90 kWh, charging held under the rating"},
+    "leo_90_15_pxgd_sun_nc": {"battery": (90.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
+                              "solar_shift": True, "night_charge": True,
+                              "label": "LEO final design with 90 kWh per phase (stressed DTs)"},
     # Hot-climate tests (round 5i): smart AC on top of night charging, and a half-size battery with and without it
     # (does AC curtailment replace battery kWh where evenings carry AC load?).
     "leo_60_15_pxgd_sun_nc_ac": {"battery": (60.0, 15.0), "dr": True, "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True,
@@ -588,6 +623,9 @@ def run_task(task: tuple[str, int]) -> list[dict]:
     backup_cap = {p: backup.loc[backup["phase"] == p].set_index("household_id")["max_kw"]
                   .reindex(hh["id"].iloc[backup_idx[p]]).to_numpy() for p in PHASES}
     all_backup_idx = np.where(hh["id"].isin(W["backup"]["household_id"]))[0]
+    is_backup = np.zeros(len(hh), bool)
+    is_backup[all_backup_idx] = True
+    island_mask = {p: phase_mask[p] & ~is_backup for p in PHASES}    # homes the islanded supply serves
 
     engagement = copy.deepcopy(W["engagement"])
     last_offer: dict[str, list[date_cls]] = {}
@@ -608,7 +646,10 @@ def run_task(task: tuple[str, int]) -> list[dict]:
         rg = cfg.get("rating_guard")
         guard_kw = None if not rg else rating_kw_phase * (1.0 if rg is True else float(rg))
         # charge_cap: charging never lifts a phase above its rating (plan and live), any design.
-        ccap_kw = rating_kw_phase if cfg.get("charge_cap") else None
+        # charge_cap True = the rating; a number = that fraction of it (a margin: the rating is kVA, the cap kW, and
+        # hours at full rating heat the oil before the evening).
+        cc = cfg.get("charge_cap")
+        ccap_kw = None if not cc else rating_kw_phase * (1.0 if cc is True else float(cc))
         fc_eve_peak = max(sum(W["forecasts"][d][p]["p50"][i] for p in PHASES) for i in range(43, 72))
         # Rating guard: the planner itself protects the transformer, so prices apply every day.
         # guard_offpeak: the guard design only on days not forecast as peak days; on forecast peak days
@@ -645,8 +686,10 @@ def run_task(task: tuple[str, int]) -> list[dict]:
         reserve_soc = {p: 0.0 for p in PHASES}
         if shed and battery:
             cut_h = (shed[2] - shed[1]).total_seconds() / 3600.0
+            isl_kw = cfg.get("island_kw_home", 0.0)
             for p in PHASES:
-                reserve_soc[p] = pre_outage_reserve_soc(block_spec[p], float(backup_cap[p].sum()), cut_h)
+                reserve_soc[p] = pre_outage_reserve_soc(
+                    block_spec[p], float(backup_cap[p].sum()) + isl_kw * int(island_mask[p].sum()), cut_h)
 
         # ---- Day-ahead: battery plan, then DR on the residual it can't cover.
         if cfg.get("planner") == "irt":
@@ -920,7 +963,14 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                     need_kwh = max(0.0, (SOC_MAX - SOC_MIN) * cap / EFF - free_kwh)
                     k = int(np.ceil(need_kwh / (power * DT_H)))
                     # Like for like: the cheapest k quarter-hours of the night against the cheapest k of the next midday.
-                    if k and np.sort(npx)[:k].mean() < mid_all[:k].mean():
+                    cheaper = bool(k) and np.sort(npx)[:k].mean() < mid_all[:k].mean()
+                    if not cheaper and k and cfg.get("night_headroom") and ccap_kw is not None:
+                        # Stressed DT: what midday cannot take under the charge cap (today's p50 as the estimate of
+                        # tomorrow's) is charged at night, price or not.
+                        room = float(np.clip(ccap_kw - fc[p]["p50"][solar_iv], 0, power).sum()) * DT_H
+                        need_kwh = max(0.0, need_kwh - room)
+                        k = int(np.ceil(need_kwh / (power * DT_H)))
+                    if k and (cheaper or (cfg.get("night_headroom") and ccap_kw is not None)):
                         night_kw[p][order[:k]] = power
                         m_dr["night_charge_day"] = 1
                         m_dr["night_charge_plan_kwh"] = m_dr.get("night_charge_plan_kwh", 0.0) + need_kwh
@@ -928,7 +978,7 @@ def run_task(task: tuple[str, int]) -> list[dict]:
         m = {k: 0.0 for k in ("overload_kvah", "overload_hours", "aging_hours", "loss_kwh", "energy_served_kwh",
                               "cust_min_under", "cust_min_over", "trip_cust_min", "outage_cust_min",
                               "crit_out_min", "crit_served_min", "backup_kwh", "absorbed_export_kwh",
-                              "trips", "export_kwh", "shed_cust_min")}
+                              "trips", "export_kwh", "shed_cust_min", "island_cust_min", "island_kwh")}
         m.update({"peak_loading_pct": 0.0, "peak_import_kw": -1e9, "evening_peak_kw": -1e9, "hotspot_max_c": 0.0,
                   "far_under_min": {p: 0.0 for p in PHASES}, "far_over_min": {p: 0.0 for p in PHASES},
                   "import_kwh_by_hour": [0.0] * 24, "charge_kwh_by_hour": [0.0] * 24,
@@ -965,6 +1015,18 @@ def run_task(task: tuple[str, int]) -> list[dict]:
                         m["crit_served_min"] += 15.0 * of[backup_idx[p]].sum() * frac
                         m["backup_kwh"] += served * DT_H
                         soc[p] -= served * DT_H / EFF / cap
+                        isl = cfg.get("island_kw_home", 0.0)
+                        if isl and not grid_up[p]:
+                            # The DT is off: island the LV network, every home capped at its essential supply.
+                            mask = island_mask[p]
+                            want = np.minimum(np.clip(gross[i, mask], 0, None), isl) * of[mask]
+                            need_i = float(want.sum())
+                            avail_i = max(0.0, (soc[p] - SOC_BACKUP_FLOOR) * cap * EFF / DT_H)
+                            served_i = min(need_i, avail_i, max(0.0, power - served))
+                            fr = served_i / need_i if need_i > 0 else 0.0
+                            m["island_cust_min"] += 15.0 * float(of[mask].sum()) * fr
+                            m["island_kwh"] += served_i * DT_H
+                            soc[p] -= served_i * DT_H / EFF / cap
                         if not grid_up[p]:
                             continue
                     # LEO's decision: the same code the edge gateway runs live
