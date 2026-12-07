@@ -1,0 +1,60 @@
+# Round 7: standard DT ratings, stressed by homes; charge cap; islanding (2026-12-08)
+
+Worlds (`eval/stdworlds.py`, `eval/scenarios_r7/`): BESCOM's standard ratings (rural 25 / 63 kVA, peri 100, urban 250),
+the number of homes set so the year's peak with no LEO is ~80 / 100 / 120% of rating; hidden load = BESCOM's 12.79%
+Hoskote T&D loss (a ceiling); battery 60 kWh + 15 kW per phase per 100 kVA (`battery_per_100kva`); LT circuits in
+parallel above 100 kVA. Configs: `r7_final` (final design + charge cap), `_isl` (+ islanding, 150 W/home), `_nh`
+(night headroom), `_s05` / `_s15` (0.5x / 1.5x battery). Report: `eval/reports/r7_report.py` (settings as
+final_summary: 10-yr battery, DFPO Rs 2,000/kW-yr, KERC benefit escalation 5%/yr, contract indexation 0%).
+
+## Headline (DT at ~100% of rating with no LEO)
+
+| DT | Homes | Battery/phase | Operator IRR @max fee | BESCOM keeps (operator 12%) | + islanding: IRR / keeps | Essential supply h/home (of ~73.5) |
+|---|---|---|---|---|---|---|
+| Rural 63 kVA | 135 | 37.8 kWh | 12.6% | Rs 0.35 L (fee Rs 8.60) | 9.1% / -1.66 L | 56.5 |
+| Rural 63 kVA, 1.5x battery | 135 | 56.7 kWh | 17.3% | Rs 3.83 L (fee Rs 6.93) | not run | - |
+| Peri 100 kVA | 150 | 60 kWh | 16.7% | Rs 3.51 L (fee Rs 6.68) | 13.9% / 1.50 L | 61.1 |
+| Urban 250 kVA | 309 | 150 kWh | 17.7% | Rs 11.19 L (fee Rs 6.65) | 15.9% / 7.86 L | 63.3 |
+| Rural 25 kVA | 40 | 15 kWh | negative everywhere (fixed hardware > savings) | | | 53.7 |
+
+BESCOM's power purchase for the DT with no LEO, and what LEO saves (final design; rural at 1.5x):
+
+| DT | Purchase/yr (IEX) | Saved/yr | Share | + DFPO penalty avoided (gross) |
+|---|---|---|---|---|
+| Rural 63 kVA | Rs 10.94 L | Rs 2.82 L | 25.8% | Rs 3.44 L, 31.5% |
+| Peri 100 kVA | Rs 12.98 L | Rs 2.82 L | 21.7% | Rs 3.49 L, 26.9% |
+| Urban 250 kVA | Rs 29.96 L | Rs 7.34 L | 24.5% | Rs 9.08 L, 30.3% |
+
+At the 12%-operator fee BESCOM's year-1 net is about zero or slightly negative; its positive NPV comes from its
+savings escalating 5%/yr (KERC) against a flat fee. With the fee indexed at 5% its share largely disappears.
+
+## Findings
+- **Overload is no longer the story on a DT at its rating.** With hidden load at 12.8% (was ~52%), these DTs peak at
+  93-102% of rating with no LEO; thermal failures are ~0.04%/yr with or without LEO; total failures (~6-7%/yr,
+  division rate) are lightning, faults and insulation, which LEO does not change. No upgrade is deferred.
+- **What LEO does:** cuts the DT's power-purchase bill ~22-26% (58% of its evening bill), evening peak mean -30%,
+  undervoltage to ~0, keeps rooftop solar local; pays the operator 13-18% on 63-250 kVA DTs.
+- **Battery size:** 60 kWh/phase per 100 kVA is right on 100 and 250 kVA; on 63 kVA a fixed 50 kW inverter makes the
+  1.5x battery (56.7 kWh/phase) far better (17.3% vs 12.6%). 25 kVA never pays.
+- **Charge cap:** free here (these DTs are not stressed); on stressed DTs it trades money for transformer life (r6).
+- **Islanding** (switch Rs 74,640 at 160 A / Rs 1,20,435 at 400 A, Socomec ATyS R 4P): 56-63 of ~73.5 outage h/home on
+  lights, fans and phones (Rs 40-43k/yr at Rs 40/kWh lost-load value), for ~3 points of IRR. Pays on 100 and 250 kVA,
+  not on rural 63 kVA at the standard battery. After an evening peak the batteries have little left: the recorded
+  surprise fault gave 28-60 W/home; an announced cut (LEO charges first) gives the full 150 W.
+
+## Islanding: conditions for a pilot (owner's research 2026-12-08)
+1. Smart meters: IS 16444 meters have the load-control relay, a remotely set load limit and local auto-reconnect
+   (retry, then lockout). To confirm with BESCOM's AMI cell: the head-end can push an ad-hoc 150 W limit to one DT's
+   meters as a group, and how fast (~1 min expected). Sequence: grid lost -> limits sent and confirmed -> changeover
+   closes (a 1-2 min gap, <2% of outage time; not simulated).
+2. Coverage: BESCOM had ~2.9 lakh smart meters (May 2026). The pilot DT must be 100% smart-metered; islanding scales
+   with the smart-meter rollout, the rest of LEO does not need it.
+3. Inverter: Deye SUN-50K-SG01HP3 takes 100% unbalanced output and 1.5x for 10 s; at 150 W/home the load is ~7.5 kW/phase.
+   Confirm motor inrush and neutral-earth bonding on a public LT network with Deye India.
+4. Rules: intentional islanding behind an interlocked, padlockable 4-pole changeover is not the "unintended island" CEA
+   (DG connectivity regs 2013/2019, reg. 11(6)) forbids; it needs a BESCOM pilot / microgrid agreement and the
+   line-clear lockout (built: `POST /api/discom/line-clear`).
+
+## Still running
+peri 100 kVA at 25% solar (the demo world), rural 63 at 80/120%, peri 100 at 80/120%, urban 250 at 80%, urban 250
+heavier homes, rural 25 at 80%. Full output: `eval/logs/r7_report.txt` once all are in.
