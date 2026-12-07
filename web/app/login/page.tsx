@@ -36,7 +36,7 @@ export default async function LoginPage({
           autoFocus={!!error}
           aria-invalid={!!error}
           className="w-full mb-4 rounded-md border border-[var(--leo-border)] bg-[var(--leo-panel-raised)] px-3 py-2 outline-none focus:border-[var(--leo-accent)]"
-          placeholder="operator / discom / household"
+          placeholder="operator / discom"
         />
 
         <label htmlFor="password" className="block text-sm text-[var(--leo-text-dim)] mb-1">Password</label>
