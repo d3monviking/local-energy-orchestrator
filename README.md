@@ -5,9 +5,7 @@
 Submission for the **Yuva Yodha Energy Tech Hackathon** · Challenge: **Grid Reliability — Renewable Intermittency**
 Team: **Siddharth Kini · Priyanshu Tiwari**
 
-📄 Earlier write-up (5 Oct, figures superseded by this README and [`docs/results_r7.md`](docs/results_r7.md)): [`docs/writeup/LEO_Detailed_Documentation.pdf`](docs/writeup/LEO_Detailed_Documentation.pdf)
-📁 High-resolution figures, demo video and documentation: [Google Drive folder](https://drive.google.com/drive/folders/17-y-rsIEqzmaN_z9JdgjO-jhdBZ274j8?usp=drive_link)
-
+[Detailed Documentation](https://drive.google.com/file/d/1BK6-nooyvyTOesgg5vaLGwb67V6O_l-P/view?usp=sharing)
 ---
 
 ## Contents
