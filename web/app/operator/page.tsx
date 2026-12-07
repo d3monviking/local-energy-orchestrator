@@ -27,10 +27,7 @@ const PHASES = ["R", "Y", "B"] as const;
 const SCENARIOS: { id: string; label: string; withLeo: string; withoutLeo?: string }[] = [
   { id: "peak", label: "Peak day, 27 Apr", withLeo: "normal", withoutLeo: "baseline" },
   { id: "shed", label: "Announced load shedding, 27 Apr", withLeo: "load_shedding" },
-  { id: "outage", label: "Unplanned outage, 27 Apr", withLeo: "outage" },
-  { id: "sunny", label: "Sunny surplus day, 11 Feb", withLeo: "surplus", withoutLeo: "surplus_baseline" },
-  { id: "price", label: "Ordinary day on IEX prices, 12 Nov", withLeo: "price_day", withoutLeo: "price_day_baseline" },
-  { id: "night", label: "Night-charging day, 13 Jan", withLeo: "night_charge", withoutLeo: "night_charge_baseline" },
+  // The demo world (an overloaded 100 kVA DT, 180 homes) records the peak day and the announced cut only.
 ];
 const MODE_LABEL: Record<string, string> = {
   normal: "Normal", pre_outage: "Pre-outage", backup: "Backup", restoration: "Restoration",

@@ -7,7 +7,7 @@ import RunSelect, { LoadState, getJSON, useRunParam } from "@/components/operato
 import { ReplayBar, useReplay } from "@/components/replay/Replay";
 import { fmtTime, ms, type RunMeta } from "@/components/operator/types";
 
-const RUNS = ["normal", "load_shedding", "outage", "surplus", "price_day", "night_charge"];
+const RUNS = ["normal", "load_shedding"]   // the recorded demo days (overloaded DT, 2026-12-08); the 150-home recording had more
 const PHASES = ["R", "Y", "B"] as const;
 const LINE: Record<string, { color: string; dash?: string }> = {
   R: { color: "#c98f8b" }, Y: { color: "#c9b77f", dash: "7 4" }, B: { color: "#8ea9cf", dash: "2 3" },

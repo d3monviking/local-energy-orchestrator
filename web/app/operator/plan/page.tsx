@@ -11,9 +11,6 @@ const PHASES = ["R", "Y", "B"] as const;
  *  load-shedding and outage runs reuse the peak day's plan. */
 const DAYS = [
   { run: "normal", label: "Peak day" },
-  { run: "surplus", label: "Sunny day" },
-  { run: "price_day", label: "Ordinary day, IEX prices" },
-  { run: "night_charge", label: "Night-charging day" },
 ];
 
 type PlanPhase = {

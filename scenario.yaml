@@ -22,7 +22,7 @@ neighbourhood:
   v_limit_pct: 6.0       # (verify) Karnataka supply code
 
 households:
-  count: 150   # a stressed DT: more homes than its rating was sized for (kept from scenario.yaml)
+  count: 180   # an OVERLOADED DT (2026-12-08): 180 homes on 100 kVA, the r7_peri100_L120 world (~116% of rating at its worst with no LEO). Was 150 (~95%)
   # Per-home load: base_load_frac scales the sanctioned-load share used for the
   # lighting/fan/TV/misc base load. FITTED so that households average the CLASP
   # 2024 urban survey figure, 161 kWh/month (fitted 161.2), irrigation pumps

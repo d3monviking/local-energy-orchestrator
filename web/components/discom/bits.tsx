@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJSON } from "@/components/operator/RunSelect";
 
-export const DISCOM_RUNS = ["normal", "outage", "load_shedding", "surplus", "price_day", "night_charge"];
+export const DISCOM_RUNS = ["normal", "load_shedding"];   // the recorded demo days
 
 /** Every DISCOM page's main column. */
 export const PAGE = "mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-5 pb-16 pt-6 lg:px-10 lg:pt-9";

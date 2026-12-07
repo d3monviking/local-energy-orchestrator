@@ -27,8 +27,11 @@ from pathlib import Path
 
 import numpy as np
 
-FINAL_DESIGN = {"name": "leo_60_15_pxgd_sun_nc_cc", "price_k": 10.0, "rating_guard": True, "guard_offpeak": True,
-                "night_charge": True, "charge_cap": True, "night_headroom": False,
+# Round 7 (docs/results_r7.md): charging held to 90% of the rating (a cap AT the rating still overloaded DTs whose summer
+# afternoon is near it: the load runs above the forecast), and what midday cannot take is charged at night. On an
+# ordinary DT midday has room and this changes nothing (peri 100 kVA: 18.4% -> 18.2% IRR); on a 116% DT overload -68%.
+FINAL_DESIGN = {"name": "r7_fix", "price_k": 10.0, "rating_guard": True, "guard_offpeak": True,
+                "night_charge": True, "charge_cap": 0.9, "night_headroom": True,
                 # Outages: island the LV network, every home held to 150 W (docs/results_r6.md R6.4; r7 report).
                 "island_kw_home": 0.15}
 PEAK_DAY_PCT = 20.0          # eval/sweep.py PEAK_DAY_PCT

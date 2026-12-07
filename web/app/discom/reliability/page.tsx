@@ -36,7 +36,7 @@ const detectorsSummary = (ids: string[]) => {
 };
 
 export default function Reliability() {
-  const [run, setRun] = useRunParam(DISCOM_RUNS, "outage");
+  const [run, setRun] = useRunParam(DISCOM_RUNS, "load_shedding");
   const { data, error, loading, reload } = useApi<Reliability>(`/api/discom/${run}/reliability`);
   return (
     <main id="main-content" className={PAGE}>

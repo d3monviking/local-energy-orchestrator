@@ -356,8 +356,7 @@ def settle_normal_day(conn, plan_date: date_cls, feeder_phase_by_hhid: dict[str,
     }
 
 
-def settle_outage_backup_fees(conn, plan_date: date_cls) -> dict:
-    run_id = "outage"
+def settle_outage_backup_fees(conn, plan_date: date_cls, run_id: str = "outage") -> dict:
     df = pd.read_sql(
         "SELECT household_id, sum(backup_kwh) AS backup_kwh FROM premise_meter WHERE run_id = %s GROUP BY household_id",
         conn, params=(run_id,),
@@ -401,14 +400,17 @@ if __name__ == "__main__":
     feeder_phase_by_hhid = dict(zip(feeder.household["id"], feeder.household["phase"]))
 
     conn = db_connect()
-    _clear_existing_ledger(conn, ["normal", "outage"])
+    with conn.cursor() as cur:   # the recorded outage days that exist (a demo world may record only one of them)
+        cur.execute("SELECT run_id FROM run WHERE run_id IN ('outage', 'load_shedding') ORDER BY run_id DESC")
+        outage_runs = [r[0] for r in cur.fetchall()]
+    _clear_existing_ledger(conn, ["normal", *outage_runs])
 
     print("=== settling 'normal' (DR incentives, Stream 1, Stream 2) ===")
     normal_summary = settle_normal_day(conn, plan_date, feeder_phase_by_hhid)
     print(normal_summary)
 
-    print("\n=== settling 'outage' (backup fees) ===")
-    outage_summary = settle_outage_backup_fees(conn, plan_date)
-    print(outage_summary)
+    for rid in outage_runs:
+        print(f"\n=== settling '{rid}' (backup fees) ===")
+        print(settle_outage_backup_fees(conn, plan_date, rid))
 
     conn.close()
