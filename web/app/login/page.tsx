@@ -51,9 +51,15 @@ export default async function LoginPage({
 
         <SubmitButton />
 
-        <p className="mt-4 text-xs text-[var(--leo-text-dim)]">
-          Prototype login — username and password are the same (e.g. operator / operator).
-        </p>
+        <div className="mt-6 rounded-md border border-[var(--leo-border)] bg-[var(--leo-panel-raised)] px-3 py-2.5 text-sm">
+          <p className="mb-1.5 text-xs font-medium text-[var(--leo-text-dim)]">Prototype logins</p>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+            <dt className="text-[var(--leo-text-dim)]">Operator console</dt>
+            <dd><code className="font-mono font-semibold">operator</code> / <code className="font-mono font-semibold">operator</code></dd>
+            <dt className="text-[var(--leo-text-dim)]">DISCOM dashboard</dt>
+            <dd><code className="font-mono font-semibold">discom</code> / <code className="font-mono font-semibold">discom</code></dd>
+          </dl>
+        </div>
       </form>
     </main>
   );

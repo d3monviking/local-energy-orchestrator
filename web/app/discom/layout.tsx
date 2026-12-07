@@ -10,7 +10,6 @@ export default function DiscomLayout({ children }: { children: React.ReactNode }
           { href: "/discom/actions", label: "Actions" },
           { href: "/discom/reliability", label: "Reliability" },
           { href: "/discom/flexibility", label: "Flexibility (DFPO)" },
-          { href: "/discom/impact", label: "Impact & economics" },
         ]}
       />
       <div className="flex-1">{children}</div>

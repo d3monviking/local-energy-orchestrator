@@ -3,18 +3,22 @@ import { getSession, ROLE_HOME, type Role } from "@/lib/auth";
 import { logout } from "@/app/login/actions";
 
 /** The two ways in (households use the Android app). Each link opens the console; sign-in happens on the way if needed. */
-const SURFACES: { role: Role; title: string; who: string; shows: string[] }[] = [
+const SURFACES: { role: Role; title: string; who: string; shows: string[]; user: string; password: string }[] = [
   {
     role: "operator",
     title: "Operator console",
     who: "For the company that runs LEO on a transformer.",
     shows: ["Map and replay of the day", "Tomorrow's plan, to approve or reject", "Live battery and voltage", "Demand response, settlement and members"],
+    user: "operator",
+    password: "operator",
   },
   {
     role: "discom",
     title: "DISCOM dashboard",
     who: "For BESCOM's engineers.",
-    shows: ["Transformer loading with and without LEO", "Actions LEO could not take itself", "Outages and critical premises", "Verified flexibility and the economics"],
+    shows: ["Transformer loading with and without LEO", "Actions LEO could not take itself", "Outages and critical premises", "Verified flexibility (DFPO)"],
+    user: "discom",
+    password: "discom",
   },
 ];
 
@@ -67,6 +71,12 @@ export default async function Home() {
                 <span>
                   <span className="block font-semibold">{s.title}</span>
                   <span className="mt-0.5 block text-sm text-[var(--leo-text-dim)]">{s.who}</span>
+                  <span className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-[var(--leo-border)] bg-[var(--leo-panel-raised)] px-2 py-1 text-[13px]">
+                    <span className="text-[var(--leo-text-dim)]">Sign in:</span>
+                    <code className="font-mono font-semibold">{s.user}</code>
+                    <span className="text-[var(--leo-text-dim)]">/</span>
+                    <code className="font-mono font-semibold">{s.password}</code>
+                  </span>
                 </span>
                 <span className="text-sm text-[var(--leo-text-dim)]">{s.shows.join(" · ")}</span>
                 <span className="inline-flex items-center text-sm font-medium text-[var(--leo-accent)]">
@@ -84,7 +94,7 @@ export default async function Home() {
       </section>
 
       <footer className="mt-auto pt-16 text-xs leading-relaxed text-[var(--leo-text-dim)]">
-        <p>Recorded days on a simulated 100 kVA transformer (DT-0417, Hoskote) with 150 homes. Prototype sign-in: the username and password are the role, for example operator / operator.</p>
+        <p>Recorded days on a simulated, overloaded 100 kVA transformer (DT-0417, Hoskote) with 180 homes. Prototype sign-in: the username and password for each view are shown above.</p>
       </footer>
     </main>
   );
