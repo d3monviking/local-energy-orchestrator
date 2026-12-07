@@ -43,7 +43,7 @@ capex:
   registration_setup_rs: 205900       # research: TRAI DLT SMS registration Rs 5,900 + verify: aggregator registration ~Rs 2 L (whole cluster)
 
 opex:
-  technician_rs_per_month: 32145      # research: Karnataka skilled electrician min. wage, Zone 1 (Rs 32,144.82); one per cluster
+  technician_rs_per_month: 0          # owner 2026-12-08: no separate technician; site visits are inside maintenance_pct_of_capex (was Rs 32,145/month, Karnataka skilled electrician min. wage, one per cluster)
   cloud_connectivity_rs_per_month: 5000  # research: managed DB + serverless ~Rs 5,000/month (whole cluster)
   sim_data_rs_per_dt_month: 150       # verify: edge gateway mobile data (LoRa itself is free, research)
   sms_rs_per_message: 0.145           # research: Rs 0.12 + Rs 0.025 DLT scrubbing

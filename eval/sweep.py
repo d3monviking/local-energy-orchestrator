@@ -234,6 +234,13 @@ CONFIGS = {
                     "rating_guard": True, "guard_offpeak": True, "solar_shift": True, "night_charge": True,
                     "charge_cap": True, "night_headroom": True,
                     "label": "LEO final design + night charging of what midday cannot take under the rating"},
+    # Stressed-DT fix (2026-12-08): on DTs whose summer afternoon is near the rating, midday charging under a cap AT the
+    # rating still overloaded them (load runs above the forecast). Cap charging at 90% of the rating and charge at night
+    # what midday cannot take (night_headroom); on unstressed DTs midday has room and this changes nothing.
+    "r7_fix": {"battery": (60.0, 15.0), "battery_per_100kva": (60.0, 15.0), "dr": True, "price_k": PRICE_K,
+               "rating_guard": True, "guard_offpeak": True, "solar_shift": True, "night_charge": True,
+               "charge_cap": 0.9, "night_headroom": True,
+               "label": "LEO final design, charging held to 90% of the rating, night top-up of the rest"},
     "r7_final_s05": {"battery": (60.0, 15.0), "battery_per_100kva": (60.0, 15.0), "battery_size": 0.5, "dr": True,
                      "price_k": PRICE_K, "rating_guard": True, "guard_offpeak": True, "solar_shift": True,
                      "night_charge": True, "charge_cap": True, "label": "LEO final design, half size"},
