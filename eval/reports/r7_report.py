@@ -106,7 +106,8 @@ for sid in WORLDS:
               f"{x['overvoltage_customer_hours']:,.0f} cust-h; rooftop solar kept local {x['solar_absorbed_kwh']:,.0f} kWh")
         if c.endswith("isl"):
             # Break-even switch price: the operator still earns 12% with islanding at BESCOM's max fee for it.
-            f = lambda s: ev(sid, c, M + [("finance", "discount_rate", 0.12), ("capex", "island_switch_rs", s)], dmax)["operator"]["npv"]
+            f = lambda s: ev(sid, c, M + [("finance", "discount_rate", 0.12), ("capex", "island_switch_rs_by_amps", {}),
+                                          ("capex", "island_switch_rs", s)], dmax)["operator"]["npv"]
             be = solve(lambda s: -f(s), 0.0, 5e6) if dmax is not None and f(0.0) > 0 else None
-            print(f"    Islanding switch: placeholder Rs 50,000 in capex; break-even (operator at 12%) "
+            print(f"    Islanding switch: Rs {o['capex'].get('island_switch', 0):,.0f} in capex (Socomec ATyS R 4P, sized to the DT); break-even (operator at 12%) "
                   f"{'none: islanding does not reach 12% even with a free switch' if be is None else f'Rs {be:,.0f}'}")

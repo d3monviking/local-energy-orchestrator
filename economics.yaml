@@ -34,7 +34,11 @@ capex:
   busbar_ct_rs: 1500                  # verify: split-core CT add-on, 3 per DT (LEO design addition)
   edge_gateway_rs: 25000              # research: industrial Raspberry Pi / edge gateway + UPS ~Rs 25,000
   backup_circuit_per_premise_rs: 4000 # research: 15 dual-source Modbus meters + LV cabling ~Rs 60,000
-  island_switch_rs: 50000             # PLACEHOLDER, not a quote (round 7): motorised 4-pole LV changeover at the DT for islanding. Owner's research: manual 4P switch-disconnector Rs 11-31k at 160 A, Rs 14-25k+ at 400 A; the motor operator adds an unknown amount. The r7 report also gives the break-even price
+  # Islanding: motorised 4-pole LV changeover at the DT (owner's research 2026-12-08: Socomec ATyS R 4P, 415 V, dealer
+  # list srimaheshmarketing.in; IndiaMART 160-400 A motorised 4P ~Rs 48k-1.2 L). Sized to the DT's full-load current at
+  # 415 V: the smallest listed rating at or above it.
+  island_switch_rs_by_amps: {160: 74640, 200: 76403, 250: 95338, 315: 96790, 400: 120435}
+  island_switch_rs: 74640             # fallback (160 A)
   install_commissioning_pct: 12       # verify: % of hardware
   registration_setup_rs: 205900       # research: TRAI DLT SMS registration Rs 5,900 + verify: aggregator registration ~Rs 2 L (whole cluster)
 
